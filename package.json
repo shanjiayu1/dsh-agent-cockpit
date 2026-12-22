@@ -1,0 +1,103 @@
+{
+  "name": "dsh-agent-cockpit",
+  "version": "0.1.0",
+  "description": "DSH Agent Cockpit：整合中枢任务调度（hub）、脑图工作台（board）、分层项目记忆（memory）与作用域技能（skills），提供单库、单根工作目录与脑图两圈视图。",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "agent-cockpit",
+    "taskboard",
+    "mindmap",
+    "memory",
+    "skills",
+    "workspace"
+  ],
+  "author": "shanjiayu1",
+  "license": "MIT",
+  "homepage": "https://github.com/shanjiayu1/dsh-agent-cockpit#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shanjiayu1/dsh-agent-cockpit.git"
+  },
+  "bugs": {
+    "url": "https://github.com/shanjiayu1/dsh-agent-cockpit/issues"
+  },
+  "icon": "./icon.svg",
+  "publishConfig": {
+    "access": "public"
+  },
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./packages/board/locale/*.json",
+    "./icon": "./icon.svg",
+    "./tokens.css": "./packages/board/tokens.css",
+    "./lib/*": "./lib/*",
+    "./package.json": "./package.json",
+    "./cordis.patch.yml": "./cordis.patch.yml"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "icon.svg",
+    "LICENSE",
+    "README.md",
+    "lib/",
+    "packages/hub/index.js",
+    "packages/hub/package.json",
+    "packages/hub/lib/",
+    "packages/board/index.js",
+    "packages/board/package.json",
+    "packages/board/locale/",
+    "packages/board/icon.svg",
+    "packages/board/tokens.css",
+    "packages/memory/index.js",
+    "packages/memory/package.json",
+    "packages/memory/LICENSE",
+    "packages/memory/UPSTREAM.json",
+    "packages/memory/lib/",
+    "!packages/memory/lib/client.js",
+    "packages/memory/mcp/",
+    "packages/memory/skills/",
+    "packages/skills/index.js",
+    "packages/skills/package.json",
+    "packages/skills/lib/"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-ui-primitives",
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-locale"
+      ]
+    }
+  },
+  "engines": {
+    "node": ">=22.5",
+    "dsh": ">=0.2.2-rc.3 <0.4.0-0"
+  },
+  "scripts": {
+    "build:client": "node scripts/build-client.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:hub": "node --test packages/hub/test/*.test.mjs",
+    "test:board": "node packages/board/test/run-all.mjs",
+    "test:board:lint": "node packages/board/test/lint.mjs",
+    "test:memory": "node --test packages/memory/test/*.test.mjs",
+    "test:skills": "node packages/skills/test/contract.mjs && node packages/skills/test/selftest.mjs && node packages/skills/test/integration.mjs && node packages/skills/test/apply.mjs"
+  }
+}

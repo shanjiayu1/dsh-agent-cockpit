@@ -1,0 +1,45 @@
+{
+  "name": "dsh-my-taskboard",
+  "version": "1.0.32",
+  "private": true,
+  "description": "工作台（原任务看板）使用大脑工作网络作为唯一主页：中枢输入与全部入口收在左下角与中枢右键菜单里，左右两栏分别是会话详情与回复详情，支持工作区技能选择、子树归档恢复、系统会话归档，以及实时运行状态与原生文件侧栏。",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json",
+    "./tokens.css": "./tokens.css"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "tokens.css"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node test/run-all.mjs",
+    "test:list": "node test/run-all.mjs --list",
+    "lint": "node test/lint.mjs"
+  },
+  "license": "MIT"
+}

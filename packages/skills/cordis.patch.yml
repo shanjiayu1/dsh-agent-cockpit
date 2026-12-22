@@ -1,0 +1,14 @@
+# dsh-skill-scoped — profile bundle patch
+#
+# 按工作区作用域提供技能：技能只在一部分工作区可见，不进全局技能目录。
+#
+# 技能存放位置（二选一，可同时用）：
+#   1. <工作区>/.agents/skills/<name>/SKILL.md   —— 只在该工作区及其子工作区可见
+#   2. <工作区>/.dsh/skills/<name>/SKILL.md      —— 同上，优先级更高
+#
+# 可见性由中枢 workspaces.json 的父子链判定：技能放在哪个工作区目录，
+# 该工作区自己和它的所有后代都能看到；同级/祖先看不到。
+
+- insert:
+    - id: dsh-skill-scoped
+      name: dsh-skill-scoped

@@ -1,0 +1,13 @@
+# dsh-agent-cockpit — profile bundle patch
+#
+# 单包挂载四个核心子模块：
+#   - host   (packages/hub)    —— 保留 /dsh-super-hub/api/v1/ 与 hub.sqlite 原路径
+#   - board  (packages/board)  —— 保留 /dsh-my-taskboard/* 路由与脑图客户端
+#   - memory (packages/memory) —— 保留 /memory-evolve 兼容路由与 <DSH_HOME>/memories
+#   - skills (packages/skills) —— 保留 .scoped-skills/ 作用域技能发现
+#
+# 另挂载 /dsh-agent-cockpit/api/v1/config 用于读写 <DSH_HOME>/agent-cockpit/config.json。
+
+- insert:
+    - id: dsh-agent-cockpit
+      name: dsh-agent-cockpit

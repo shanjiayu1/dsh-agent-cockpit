@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "My Task Board",
+    "description": "A three-column board: sessions become live cards, 全部 view folds cards by workspace, a local folder can be added as a workspace, and a relation graph shows task nodes and revision chains."
+  }
+}

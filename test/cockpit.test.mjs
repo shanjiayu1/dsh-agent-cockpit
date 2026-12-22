@@ -1,0 +1,286 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import test from 'node:test'
+
+import {
+  CONFIG_VERSION,
+  cockpitConfigPath,
+  isInsideDir,
+  readCockpitConfig,
+  resolveWorkspaceCreateAllowlist,
+  writeCockpitConfig,
+} from '../lib/config.js'
+import { classifyWorkspaceRing, partitionRootsByRootDir, SHOW_OTHERS_LS_KEY } from '../lib/two-ring.js'
+import { createCockpitHttpHandler, COCKPIT_API_PREFIX } from '../lib/cockpit-http.js'
+
+function makeTempDir() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-cockpit-test-'))
+}
+
+test('config.json 默认不存在，只含 version + rootDir，写入无 UTF-8 BOM', () => {
+  const tmp = makeTempDir()
+  try {
+    const initial = readCockpitConfig(tmp)
+    assert.equal(initial.exists, false)
+    assert.equal(initial.version, CONFIG_VERSION)
+    assert.equal(initial.rootDir, null)
+
+    const rootDir = path.join(tmp, 'work-root')
+    const saved = writeCockpitConfig({ rootDir }, tmp)
+    assert.equal(saved.exists, true)
+    assert.equal(saved.rootDir, path.resolve(rootDir))
+
+    const file = cockpitConfigPath(tmp)
+    const buf = fs.readFileSync(file)
+    // 无 UTF-8 BOM (EF BB BF)
+    assert.notDeepEqual([...buf.subarray(0, 3)], [0xef, 0xbb, 0xbf])
+
+    const parsed = JSON.parse(buf.toString('utf8'))
+    assert.deepEqual(Object.keys(parsed).sort(), ['rootDir', 'version'])
+    assert.equal('showOthers' in parsed, false)
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('config.json 拒绝相对路径', () => {
+  const tmp = makeTempDir()
+  try {
+    assert.throws(() => writeCockpitConfig({ rootDir: 'relative/path' }, tmp), /绝对路径/)
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('resolveWorkspaceCreateAllowlist：未设回退 homedir，已设只允许 rootDir', () => {
+  const tmp = makeTempDir()
+  try {
+    const fallback = resolveWorkspaceCreateAllowlist(tmp)
+    assert.equal(fallback.source, 'fallback')
+    assert.deepEqual(fallback.roots, [os.homedir()])
+
+    const rootDir = path.join(tmp, 'my-hub-root')
+    writeCockpitConfig({ rootDir }, tmp)
+    const configured = resolveWorkspaceCreateAllowlist(tmp)
+    assert.equal(configured.source, 'config')
+    assert.deepEqual(configured.roots, [path.resolve(rootDir)])
+
+    assert.equal(isInsideDir(rootDir, path.join(rootDir, 'child')), true)
+    assert.equal(isInsideDir(rootDir, path.join(tmp, 'my-hub-root-evil')), false)
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('two-ring：按物理 path 分内圈主树与外圈独立项目，showOthers 仅过滤显示', () => {
+  assert.equal(SHOW_OTHERS_LS_KEY, 'dtb-cockpit-show-others')
+  const rootDir = path.join(os.tmpdir(), 'hub-root')
+  const nodes = [
+    { id: 'main-a', path: path.join(rootDir, 'projA'), parent: '' },
+    { id: 'main-a-child', path: path.join(rootDir, 'projA', 'sub'), parent: 'main-a' },
+    { id: 'scatter-1', path: path.join(os.tmpdir(), 'outside-1'), parent: '' },
+    { id: 'orphan', path: path.join(os.tmpdir(), 'outside-2'), parent: 'deleted-parent' },
+  ]
+
+  const shown = partitionRootsByRootDir(nodes, rootDir, { showOthers: true })
+  assert.deepEqual(shown.mainRoots, ['main-a'])
+  assert.deepEqual(shown.otherRoots.sort(), ['orphan', 'scatter-1'])
+  assert.equal(shown.visibleNodes.length, 4)
+
+  const hidden = partitionRootsByRootDir(nodes, rootDir, { showOthers: false })
+  assert.deepEqual(hidden.visibleNodes.map((n) => n.id).sort(), ['main-a', 'main-a-child'])
+
+  assert.equal(classifyWorkspaceRing(path.join(rootDir, 'x'), rootDir), 'inner')
+  assert.equal(classifyWorkspaceRing(path.join(os.tmpdir(), 'x'), rootDir), 'outer')
+  assert.equal(classifyWorkspaceRing(path.join(rootDir, 'x'), null), 'outer')
+})
+
+test('cockpit-http：GET/POST /dsh-agent-cockpit/api/v1/config', async () => {
+  const tmp = makeTempDir()
+  const handler = createCockpitHttpHandler({ dshHome: tmp })
+
+  function mockReqRes(method, url, body) {
+    const req = {
+      method,
+      url,
+      on(ev, cb) {
+        if (ev === 'data' && body !== undefined) cb(Buffer.from(JSON.stringify(body), 'utf8'))
+        if (ev === 'end') cb()
+      },
+      destroy() {},
+    }
+    let status = 0
+    let text = ''
+    const res = {
+      writeHead(code) { status = code },
+      end(chunk) { text = String(chunk || '') },
+    }
+    return { req, res, getStatus: () => status, getJson: () => JSON.parse(text) }
+  }
+
+  try {
+    const g1 = mockReqRes('GET', COCKPIT_API_PREFIX + '/config')
+    assert.equal(await handler(g1.req, g1.res), true)
+    assert.equal(g1.getStatus(), 200)
+    assert.equal(g1.getJson().needsOnboarding, true)
+    assert.equal(g1.getJson().rootDir, null)
+
+    const p1 = mockReqRes('POST', COCKPIT_API_PREFIX + '/config', { rootDir: tmp })
+    assert.equal(await handler(p1.req, p1.res), true)
+    assert.equal(p1.getStatus(), 200)
+    assert.equal(p1.getJson().needsOnboarding, false)
+    assert.equal(p1.getJson().rootDir, path.resolve(tmp))
+
+    const miss = mockReqRes('GET', COCKPIT_API_PREFIX + '/unknown')
+    assert.equal(await handler(miss.req, miss.res), false)
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('client.js 符合 DSH ModuleLoader 线格式：id 等于 package.json.name 且合并导出 board + memory', async () => {
+  const vm = await import('node:vm')
+  const pkgPath = path.resolve(import.meta.dirname, '..', 'package.json')
+  const clientPath = path.resolve(import.meta.dirname, '..', 'client.js')
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'))
+  const code = fs.readFileSync(clientPath, 'utf8')
+
+  const loaded = []
+  const sandbox = {
+    window: {
+      __ModuleLoader__: {
+        load(def) { loaded.push(def) },
+      },
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    document: {
+      head: { appendChild() {} },
+      createElement() { return { style: {}, setAttribute() {}, appendChild() {}, remove() {} } },
+      getElementById() { return null },
+      querySelector() { return null },
+      querySelectorAll() { return [] },
+    },
+    localStorage: { getItem() { return null }, setItem() {}, removeItem() {} },
+    navigator: { language: 'zh-CN' },
+    console,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    URL,
+    Promise,
+    Math,
+    Date,
+    JSON,
+    Object,
+    Array,
+    Map,
+    Set,
+    RegExp,
+    Error,
+    Number,
+    String,
+    Boolean,
+  }
+  sandbox.globalThis = sandbox
+  sandbox.self = sandbox
+
+  vm.runInNewContext(code, sandbox, { filename: 'dsh-agent-cockpit/client.js' })
+  assert.equal(loaded.length, 1, '顶层应精确调用一次 window.__ModuleLoader__.load')
+  assert.equal(loaded[0].id, pkg.name, 'ModuleLoader id 必须与 package.json.name 严格一致')
+  assert.equal(typeof loaded[0].factory, 'function')
+
+  const fakeReact = {
+    createElement() { return null },
+    Fragment: Symbol('Fragment'),
+    useState(v) { return [typeof v === 'function' ? v() : v, () => {}] },
+    useEffect() {},
+    useRef(v) { return { current: v } },
+    useCallback(fn) { return fn },
+    useMemo(fn) { return fn() },
+    memo(c) { return c },
+  }
+  const fakeRequire = (id) => {
+    if (id === 'react') return fakeReact
+    if (id === 'react/jsx-runtime') return { jsx() { return null }, jsxs() { return null }, Fragment: fakeReact.Fragment }
+    if (id === 'react-dom' || id === 'react-dom/client') return { createPortal() { return null } }
+    return {}
+  }
+
+  const exported = loaded[0].factory(fakeRequire)
+  assert.equal(typeof exported.apply, 'function', '必须导出合并后的 apply 函数')
+  assert.equal(Array.isArray(exported.inject), true)
+  assert.equal(typeof exported.zh, 'object')
+  assert.equal(typeof exported.en, 'object')
+})
+
+test('cockpit-http：create-subfolder 安全建子目录与 pick-folder 起始目录透传', async () => {
+  const tmp = makeTempDir()
+  let receivedInit = ''
+  const handler = createCockpitHttpHandler({
+    dshHome: tmp,
+    pickFolder: async (initDir) => {
+      receivedInit = initDir
+      return path.join(initDir || tmp, '已选中文子目录')
+    },
+  })
+
+  function mockReqRes(method, url, body) {
+    const req = {
+      method,
+      url,
+      on(ev, cb) {
+        if (ev === 'data' && body !== undefined) cb(Buffer.from(JSON.stringify(body), 'utf8'))
+        if (ev === 'end') cb()
+      },
+      destroy() {},
+    }
+    let status = 0
+    let text = ''
+    const res = {
+      writeHead(code) { status = code },
+      end(chunk) { text = String(chunk || '') },
+    }
+    return { req, res, getStatus: () => status, getJson: () => JSON.parse(text) }
+  }
+
+  try {
+    const parent = path.join(tmp, '科研')
+    fs.mkdirSync(parent, { recursive: true })
+
+    // 1. 合法子文件夹创建
+    const c1 = mockReqRes('POST', COCKPIT_API_PREFIX + '/create-subfolder', { parentDir: parent, name: '新课题_2026' })
+    assert.equal(await handler(c1.req, c1.res), true)
+    assert.equal(c1.getStatus(), 200)
+    assert.equal(c1.getJson().ok, true)
+    assert.equal(fs.existsSync(path.join(parent, '新课题_2026')), true)
+
+    // 2. 拒绝路径穿越/非法字符
+    const bad = mockReqRes('POST', COCKPIT_API_PREFIX + '/create-subfolder', { parentDir: parent, name: '../escape' })
+    assert.equal(await handler(bad.req, bad.res), true)
+    assert.equal(bad.getStatus(), 400)
+    assert.equal(bad.getJson().ok, false)
+
+    // 3. pick-folder 透传 initialDir
+    const p1 = mockReqRes('POST', COCKPIT_API_PREFIX + '/pick-folder', { initialDir: parent })
+    assert.equal(await handler(p1.req, p1.res), true)
+    assert.equal(p1.getStatus(), 200)
+    assert.equal(receivedInit, parent)
+    assert.equal(p1.getJson().path, path.join(parent, '已选中文子目录'))
+
+    // 4. list-subfolders 返回非隐藏子目录并跳过 .git / node_modules
+    fs.mkdirSync(path.join(parent, '.git'), { recursive: true })
+    fs.mkdirSync(path.join(parent, 'node_modules'), { recursive: true })
+    fs.mkdirSync(path.join(parent, '已有项目A'), { recursive: true })
+    const l1 = mockReqRes('POST', COCKPIT_API_PREFIX + '/list-subfolders', { dir: parent })
+    assert.equal(await handler(l1.req, l1.res), true)
+    assert.equal(l1.getStatus(), 200)
+    const names = l1.getJson().folders.map((f) => f.name)
+    assert.deepEqual(names, ['新课题_2026', '已有项目A'])
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})

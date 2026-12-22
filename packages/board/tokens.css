@@ -1,0 +1,38 @@
+/* 设计令牌：活泼贴纸风，与 DSH 手机 App 的 tokens.css 同源。
+ * 只给工作站「手机 App」主题用，作用域 .dtb-theme-app，不影响宿主与玻璃主题。
+ * 注意：client.js 里运行时会再带一份同样的令牌（页面 CSS 由 client.js 注入），
+ * 改颜色/字体/圆角/阴影时两处要一起改。 */
+.dtb-theme-app {
+  /* 纸面与墨色 */
+  --dtb-paper: #FFF7E8;
+  --dtb-paper-deep: #FFEFD8;
+  --dtb-card: #FFFFFF;
+  --dtb-ink: #1D1B3A;
+  --dtb-ink-2: #5D5A82;
+  --dtb-ink-3: #8B86A8;
+
+  /* 主色与点缀 */
+  --dtb-accent: #FF6A3D;
+  --dtb-accent-2: #1F9E92;
+  --dtb-link: #137167;
+  --dtb-danger: #D92D20;
+
+  /* 墨色淡染 */
+  --dtb-wash-1: rgba(29, 27, 58, .05);
+  --dtb-wash-2: rgba(29, 27, 58, .08);
+  --dtb-tint-accent: rgba(255, 106, 61, .14);
+  --dtb-tint-teal: rgba(31, 158, 146, .14);
+
+  /* 形状：粗描边 + 不模糊的硬阴影 */
+  --dtb-radius-sm: 14px;
+  --dtb-radius: 20px;
+  --dtb-radius-lg: 24px;
+  --dtb-border-w: 2px;
+  --dtb-shadow-sm: 3px 3px 0 #1D1B3A;
+  --dtb-shadow: 4px 4px 0 #1D1B3A;
+  --dtb-shadow-lg: 6px 6px 0 #1D1B3A;
+
+  /* 字体 */
+  --dtb-font-display: "SF Pro Rounded", "PingFang SC", "HarmonyOS Sans SC", system-ui, sans-serif;
+  --dtb-font-body: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+}

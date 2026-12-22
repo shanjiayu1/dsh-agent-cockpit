@@ -1,0 +1,35 @@
+{
+  "name": "dsh-skill-scoped",
+  "version": "0.1.0",
+  "private": true,
+  "description": "按工作区作用域提供技能：技能只在一部分工作区可见，不进全局技能目录。基于中枢 workspaces.json 的父子链判定可见性，子工作区可覆盖母工作区同名技能。",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin",
+    "skill",
+    "workspace",
+    "scope"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "license": "MIT"
+}

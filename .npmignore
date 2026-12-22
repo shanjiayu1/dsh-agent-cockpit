@@ -1,0 +1,20 @@
+# Exclude dev/test/source-only files from npm tarball (root client.js already bundles board + memory clients)
+test/
+scripts/
+packages/*/test/
+packages/*/tests/
+packages/*/docs/
+packages/*/src/
+packages/*/scripts/
+packages/*/.gitignore
+packages/*/.release-stamp.json
+packages/*/.dsh-workspace.json
+packages/*/AGENTS.md
+packages/*/BRAIN-UI-CHANGES.md
+packages/*/tsconfig.json
+packages/board/client.js
+packages/memory/lib/client.js
+*.tgz
+*.bak
+*.tmp
+*.log

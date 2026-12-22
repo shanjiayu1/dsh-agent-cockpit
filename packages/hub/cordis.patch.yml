@@ -1,0 +1,9 @@
+# dsh-super-hub — profile bundle patch
+#
+# 安装时由 profile 的 dsh.profile.bundles 加载；未执行 scripts/install.mjs
+# 之前 profile 不会引用本文件，DSH 也不会加载。
+# 本插件只挂宿主路由 /dsh-super-hub/api/v1，不注册任何客户端 UI。
+
+- insert:
+    - id: dsh-super-hub
+      name: dsh-super-hub

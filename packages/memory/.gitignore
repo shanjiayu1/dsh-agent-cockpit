@@ -1,0 +1,11 @@
+node_modules/
+*.log
+*.tmp*
+*.bak*
+*.garbled-backup
+*.sqlite*
+.tmp/
+_backup*/
+_shots/
+.DS_Store
+Thumbs.db

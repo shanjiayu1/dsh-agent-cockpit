@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+
+# DSH local workspace markers
+**/.dsh-workspace.json
+
+# Packaging & build temp
+*.tgz
+*.bak
+*.tmp
+*.log
+npm-debug.log*
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

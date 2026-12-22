@@ -1,0 +1,8 @@
+# dsh-my-taskboard — profile bundle patch
+#
+# Mounts the Host half (board.json read/write route). The browser half is
+# declared by package.json's `dsh.client` and loaded by DSH automatically.
+
+- insert:
+    - id: dsh-my-taskboard
+      name: dsh-my-taskboard
