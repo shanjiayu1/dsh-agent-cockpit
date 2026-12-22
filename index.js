@@ -11,7 +11,7 @@
 import os from 'node:os'
 import path from 'node:path'
 
-import { createCockpitHttpHandler, COCKPIT_API_PREFIX } from './lib/cockpit-http.js'
+import { createCockpitHttpHandler, COCKPIT_API_PREFIX, collectHostTools } from './lib/cockpit-http.js'
 import { apply as applyHub, inject as hubInject } from './packages/hub/index.js'
 import { apply as applyBoard } from './packages/board/index.js'
 import { apply as applyMemory, inject as memoryInject } from './packages/memory/index.js'
@@ -25,9 +25,16 @@ export function apply(ctx, rawConfig = {}) {
   const webServer = (typeof ctx.get === 'function' ? ctx.get('webServer') : undefined) || ctx.webServer
   const dshHome = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
 
-  // 1. cockpit 私有配置接口（config.json：version + rootDir，无 showOthers）
+  // 1. cockpit 私有配置与工具目录接口（config.json + /tools 宿主实时工具清单）
   if (webServer && typeof webServer.register === 'function') {
-    const handler = createCockpitHttpHandler({ dshHome })
+    const handler = createCockpitHttpHandler({
+      dshHome,
+      getTools: () => {
+        const toolsSvc = (typeof ctx.get === 'function' ? ctx.get('tools') : undefined) || ctx.tools
+        const agentsSvc = (typeof ctx.get === 'function' ? ctx.get('agents') : undefined) || ctx.agents
+        return collectHostTools({ toolsSvc, agentsSvc, dshHome })
+      },
+    })
     const route = {
       kind: 'prefix',
       path: COCKPIT_API_PREFIX,

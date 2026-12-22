@@ -125,7 +125,7 @@ function resolveModelAttribution(db, attribution) {
   const seen = new Set()
   const read = (item) => {
     if (!item) return null
-    const related = ['append', 'serial', 'parallel'].includes(item.action)
+    const related = ['append', 'ask', 'serial', 'parallel'].includes(item.action)
     const task = related ? taskOf(item.targetTaskId) : null
     if (related && !task) return null
     if (task) {
@@ -135,7 +135,7 @@ function resolveModelAttribution(db, attribution) {
       const entry = {
         kind: 'task',
         task,
-        intent: item.action,
+        intent: item.action === 'ask' ? 'append' : item.action,
         project: task.project,
         score: clampConfidence(item.confidence),
         reasons: [item.reason ? `model:${item.reason}` : 'model']

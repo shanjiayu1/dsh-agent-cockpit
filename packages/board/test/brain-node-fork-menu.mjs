@@ -126,4 +126,97 @@ await new Promise((r) => setTimeout(r, 20))
 const noEndFork = calls.find((c) => c[0] === 'fork')
 assert.equal(noEndFork[1].atSeq, 12, '缺 turn/end 时遇到下一条真实用户消息必须停在 12，不能吞进下一轮 25')
 
-console.log('PASS: 修改节点每条可右键 → 分叉 → sessions.fork(atSeq=整节末尾，早期冷节点与缺 turn/end 均不串轮) → 跳到新会话详情')
+/* 回归 ③：ACP 末尾节点分叉 → 命名区分 + 调 session/chat-fork-adopt 继承活上下文；
+ * ACP 历史中间节点分叉 → 命名区分 + 不调 adopt + 调 session/chat-bind + 保存截至分叉节点的前情摘要（绝不含后续节点）。 */
+const helperStart = source.indexOf('    function formatForkSessionTitle(')
+const helperEnd = source.indexOf('    /* 「不作为来源」', helperStart) > 0
+  ? source.indexOf('    /* 「不作为来源」', helperStart)
+  : source.indexOf('\n    function readBrainArchives(', helperStart)
+const helperCode = source.slice(helperStart, helperEnd)
+const rpcCalls = []
+const renamed = []
+const savedForkCtx = {}
+const acpSandbox = {
+  console, Number, String, Object, Array, Math, JSON, Date, Promise, RegExp,
+  ACP_PRESET_ID: 'acp',
+  setNotice(v) { store.notice = v },
+  ensureBrainWorkbench() { store.workbench = true },
+  setBrainPickSession(v) { store.pick = v },
+  setBrainReplySessionId(v) { store.reply = v },
+  setBrainReplyOpen(v) { store.replyOpen = v },
+  setBrainTurn(v) { store.turn = v },
+  setBrainChainExpandedId() {},
+  setAcpForkCtxTick() {},
+  brainTurnCache: {},
+  brainChainTurns: {},
+  renameSessionTitle(sid, title) { renamed.push([sid, title]) },
+  saveAcpForkContext(sid, entry) { savedForkCtx[sid] = entry },
+  sessionList: {
+    byId: {
+      'acp-parent': { id: 'acp-parent', title: '[NTR] 贾维斯界面改造', projectionValues: { agentPreset: 'acp' } }
+    }
+  },
+  brainFollowAcpMap: {
+    'acp-parent': { acpMode: true, agentId: 'agy', modelId: 'gemini-4', effort: 'high' }
+  },
+  brainReply: {
+    sessionId: 'acp-parent',
+    turns: [
+      { id: 'msg-10', text: '初始需求：搭底座', reply: '底座已完成', endSeq: 14 },
+      { id: 'msg-20', text: '改1：加3D轨道', reply: '3D轨道已完成', endSeq: 24 },
+      { id: 'msg-30', text: '改2：误发重复任务', reply: '重复任务回复', endSeq: 34 }
+    ]
+  },
+  connectionSvc: {
+    rpc: {
+      call(ns, method, params) {
+        rpcCalls.push([ns, method, params])
+        return Promise.resolve({ ok: true, value: { done: true } })
+      }
+    }
+  },
+  sessionsSvc: {
+    fork(opts) { calls.push(['fork', opts]); return Promise.resolve('acp-child-' + opts.atSeq) },
+    using(sid, meta, cb) {
+      const reference = {
+        ready: Promise.resolve(),
+        binding: { eventSource: { getSnapshot: () => ({ entries: [
+          { type: 'durable', event: { type: 'user/message', seq: 10, time: 1 } },
+          { type: 'durable', event: { type: 'turn/end', seq: 14, time: 2 } },
+          { type: 'durable', event: { type: 'user/message', seq: 20, time: 3 } },
+          { type: 'durable', event: { type: 'turn/end', seq: 24, time: 4 } },
+          { type: 'durable', event: { type: 'user/message', seq: 30, time: 5 } },
+          { type: 'durable', event: { type: 'turn/end', seq: 34, time: 6 } }
+        ] }) } }
+      }
+      return Promise.resolve(cb(reference))
+    },
+    refresh() { return Promise.resolve() }
+  }
+}
+vm.createContext(acpSandbox)
+vm.runInContext(helperCode + '\n' + fnBody + '\nthis.__fork = forkBrainTurn', acpSandbox)
+
+// ③a 历史中间节点（改1，index=1 / total=3）分叉
+calls.length = 0; rpcCalls.length = 0; renamed.length = 0
+acpSandbox.__fork({ id: 'msg-20', text: '改1：加3D轨道', endSeq: 24, tag: '改1', index: 1, totalTurns: 3 }, 'acp-parent')
+await new Promise((r) => setTimeout(r, 30))
+assert.equal(calls.find((c) => c[0] === 'fork')[1].atSeq, 24, '历史中间节点精准截断到 24')
+assert.equal(calls.find((c) => c[0] === 'fork')[1].increaseTitle, true, '向宿主传 increaseTitle:true')
+assert.equal(renamed[0][0], 'acp-child-24')
+assert.equal(renamed[0][1], '[NTR] 贾维斯界面改造 (分叉·至改1)', '分叉后会话标题清晰标注节点')
+assert.ok(!rpcCalls.some((c) => c[1] === 'session/chat-fork-adopt'), '历史中间节点绝不调 chat-fork-adopt（避免带入后续裁掉的节点）')
+assert.ok(rpcCalls.some((c) => c[1] === 'session/chat-bind' && c[2].dshSessionId === 'acp-child-24' && c[2].agentId === 'agy'), '历史中间节点绑定同一 ACP Agent')
+assert.ok(savedForkCtx['acp-child-24'], '为历史中间节点保存前情交接摘要')
+assert.equal(savedForkCtx['acp-child-24'].turnCount, 2, '只保留截至改1的 2 步')
+assert.match(savedForkCtx['acp-child-24'].summary, /加3D轨道/, '前情摘要包含改1')
+assert.doesNotMatch(savedForkCtx['acp-child-24'].summary, /误发重复任务/, '前情摘要绝不包含被裁掉的改2')
+
+// ③b 末尾最新节点（改2，index=2 / total=3）分叉
+calls.length = 0; rpcCalls.length = 0; renamed.length = 0
+acpSandbox.__fork({ id: 'msg-30', text: '改2：误发重复任务', endSeq: 34, tag: '改2', index: 2, totalTurns: 3 }, 'acp-parent')
+await new Promise((r) => setTimeout(r, 30))
+assert.equal(calls.find((c) => c[0] === 'fork')[1].atSeq, 34)
+assert.ok(rpcCalls.some((c) => c[1] === 'session/chat-fork-adopt' && c[2].dshSessionId === 'acp-child-34' && c[2].parentDshSessionId === 'acp-parent'), '末尾节点分叉自动调 session/chat-fork-adopt 继承活 ACP 上下文')
+
+console.log('PASS: 修改节点右键分叉（含 ACP 末尾 adopt、历史中间节点截断+重命名+前情交接摘要）全部通过')

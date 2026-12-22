@@ -139,7 +139,7 @@ export function retrieveRoutingCards(db, query, input = {}) {
   return { cards: cards.slice(0, 80), total: rows.length }
 }
 
-export async function searchRoutingSessions(ctx, query, signal) {
+export async function searchRoutingSessions(ctx, query, signal, options = {}) {
   let controller
   try { controller = (typeof ctx?.get === 'function' ? ctx.get('sessionController') : null) || ctx?.sessionController } catch { return {} }
   if (typeof controller?.search !== 'function') return {}
@@ -152,8 +152,9 @@ export async function searchRoutingSessions(ctx, query, signal) {
   const terms = all.slice(0, 3)
   if (short && !terms.includes(short)) terms.push(short)
   if (!terms.length) return {}
+  const timeoutMs = Number.isFinite(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : 450
   const timer = new AbortController()
-  const handle = setTimeout(() => timer.abort(new Error('ROUTING_SEARCH_TIMEOUT')), 1500)
+  const handle = setTimeout(() => timer.abort(new Error('ROUTING_SEARCH_TIMEOUT')), timeoutMs)
   const combined = signal ? AbortSignal.any([signal, timer.signal]) : timer.signal
   const evidence = {}
   try {

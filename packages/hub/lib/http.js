@@ -1,12 +1,13 @@
 import { HubError } from './errors.js'
 import { attributeWithModel, getIngressModel, ingressModelInfo, setIngressModel } from './attribution.js'
-import { listAttributionHistory } from './attribution-history.js'
+import { listAttributionHistory, recordAttribution } from './attribution-history.js'
 import { deliverRequirement } from './delivery.js'
 import { activeAssignment } from './assignments.js'
 import { projectBoard } from './board.js'
 import { addProjectAlias, listProjectAliases, listProjects, rebindProjectPath, registerProject } from './identity.js'
 import { appendMessage, batchDetail, flushDue, getCoalesceConfig, listOpenBatches, setCoalesceConfig } from './coalesce.js'
-import { ingestRequirement, listPending, quickPendingCommand, resolvePending } from './ingress.js'
+import { MODEL_AUTO_CONFIDENCE, ingestRequirement, listPending, quickPendingCommand, resolvePending } from './ingress.js'
+import { createIngressTrace, getIngressTrace, normalizeTraceId, pushTraceStep } from './ingress-trace.js'
 import { inspectLlmInjection, probeAttribution } from './llm-probe.js'
 import * as ledger from './ledger.js'
 import { getSource, listSources, normalizeSourceKey, patchSource } from './sources.js'
@@ -529,8 +530,20 @@ export function createHttpHandler({
         return
       }
 
+      if (method === 'GET' && parts[0] === 'ingress' && parts[1] === 'trace' && parts[2] && parts.length === 3) {
+        const trace = getIngressTrace(decodeURIComponent(parts[2]))
+        if (!trace) {
+          sendJson(res, 404, { ok: false, error: { code: 'TRACE_NOT_FOUND', message: '未找到该请求的归口轨迹' } })
+          return
+        }
+        sendJson(res, 200, { ok: true, trace })
+        return
+      }
+
       if (method === 'POST' && parts[0] === 'ingress' && parts.length === 1) {
         const body = await readJson(req)
+        const traceId = normalizeTraceId(body.requestId || body.traceId || req.headers['x-ingress-trace-id'])
+        if (traceId) createIngressTrace(traceId, { textPreview: body.text })
         /* 归口交给模型：给它各工作区最近接过的需求做画像，判得准直接落卡。
          * 追加/串并联已有目标卡时不调模型，项目由目标卡本身限定。
          * 模型不可用时保持原规则归口，不让入口因模型故障而不可用。 */
@@ -549,7 +562,12 @@ export function createHttpHandler({
           res.once?.('close', onClose)
           let judged
           try {
-            judged = await attributeWithModel(db, ctx, body.text, { memoriesRoot, recentMessages, signal: disconnect.signal })
+            judged = await attributeWithModel(db, ctx, body.text, {
+              memoriesRoot,
+              recentMessages,
+              signal: disconnect.signal,
+              onProgress: traceId ? (stage, patch) => pushTraceStep(traceId, stage, patch) : null
+            })
           } finally {
             res.off?.('close', onClose)
           }
@@ -558,23 +576,82 @@ export function createHttpHandler({
             attributionRoute = judged.route
           } else {
             modelError = String(judged.error || '模型没有返回结果').slice(0, 200)
+            if (traceId) {
+              pushTraceStep(traceId, 'checking_rules', {
+                label: '规则回落校验',
+                detail: `模型未生效（${modelError.slice(0, 80)}），改走规则归口`,
+                stepStatus: 'active'
+              })
+            }
             logger.warn?.(`[dsh-super-hub] 归口模型未生效，回落到规则：${modelError}`)
           }
+        } else if (traceId && (body.projectId || body.workspaceId || body.targetTaskId)) {
+          pushTraceStep(traceId, 'checking_rules', {
+            label: '按显式目标校验',
+            detail: body.targetTaskId ? `已指定目标任务 ${body.targetTaskId}` : `已指定工作区 ${body.projectId || body.workspaceId}`,
+            stepStatus: 'active'
+          })
         }
-        /* 追问：仅 auto 渠道允许直投已有会话；confirm 渠道须进待确认队列。 */
+        /* 追问：仅 auto 渠道且模型置信度达标时允许直投已有会话；confirm 渠道或低置信度须进待确认队列。 */
         const reqSource = normalizeSourceKey(body.source ?? body.channel ?? 'direct')
         const reqChannel = getSource(db, reqSource)
         const allowDirectAsk = reqChannel?.createMode === 'auto'
-        if (allowDirectAsk && attribution && attribution.action === 'ask' && attribution.targetTaskId) {
-          const row = db.prepare('SELECT task_id, requirement_version FROM tasks WHERE task_id = ?').get(attribution.targetTaskId)
+        const askConfident = Number(attribution?.confidence || 0) >= MODEL_AUTO_CONFIDENCE
+        if (allowDirectAsk && askConfident && attribution && attribution.action === 'ask' && attribution.targetTaskId) {
+          const row = db.prepare('SELECT task_id, project_id, requirement_version FROM tasks WHERE task_id = ?').get(attribution.targetTaskId)
           if (row) {
-            const delivered = await deliverRequirement(db, ctx, {
+            const delivery = await deliverRequirement(db, ctx, {
               taskId: row.task_id,
               text: body.text,
               requirementVersion: row.requirement_version,
               now: now()
             }).catch((error) => ({ delivered: false, reason: String((error && error.message) || error) }))
-            sendJson(res, 200, { ok: true, task: ledger.getTask(db, row.task_id), delivered, decision: { action: 'ask' } })
+            const task = ledger.getTask(db, row.task_id)
+            const project = listProjects(db).find((item) => item.projectId === row.project_id) || null
+            try {
+              recordAttribution(db, {
+                text: body.text,
+                source: reqSource,
+                decidedBy: 'model',
+                chosenProjectId: row.project_id,
+                confidence: attribution.confidence,
+                reason: attribution.reason || '追问已有任务',
+                taskId: row.task_id,
+                modelProvider: attributionRoute?.provider || '',
+                model: attributionRoute?.model || '',
+                now: now()
+              })
+            } catch { /* 历史记账失败不阻断追问投递 */ }
+            if (traceId) {
+              pushTraceStep(traceId, 'dispatched', {
+                status: 'done',
+                stepStatus: 'done',
+                label: '已追问到会话',
+                detail: (project && (project.title || project.rootPath)) || (task && task.title) || '',
+                summary: {
+                  action: 'ask',
+                  projectTitle: (project && (project.title || project.rootPath)) || '',
+                  taskTitle: (task && task.title) || '',
+                  taskId: (task && task.id) || '',
+                  sessionId: (delivery && delivery.sessionId) || (task && (task.assignmentSessionId || task.sessionId)) || '',
+                  confidence: attribution.confidence ?? null,
+                  reason: attribution.reason || ''
+                }
+              })
+            }
+            sendJson(res, 200, {
+              ok: true,
+              task,
+              project,
+              source: reqChannel || { key: reqSource },
+              delivery,
+              delivered: delivery,
+              decision: {
+                action: 'ask',
+                confidence: attribution.confidence,
+                attribution: { by: 'model', confidence: attribution.confidence, reason: attribution.reason || '' }
+              }
+            })
             return
           }
         }
@@ -628,7 +705,41 @@ export function createHttpHandler({
         } catch (error) {
           /* 模型失败导致的规则歧义，要把原因带回界面，别让人以为规则就是全部。 */
           if (modelError && error && error.details) error.details.modelError = modelError
+          if (traceId) {
+            const isAmbig = error && (error.code === 'WORKSPACE_AMBIGUOUS' || error.code === 'NO_PROJECTS' || error.status === 409)
+            pushTraceStep(traceId, isAmbig ? 'candidates_ready' : 'error', {
+              status: isAmbig ? 'ambiguous' : 'error',
+              stepStatus: isAmbig ? 'done' : 'error',
+              label: isAmbig ? '待确认候选' : '归口失败',
+              detail: String((error && error.message) || error).slice(0, 140),
+              message: String((error && error.message) || error).slice(0, 140),
+              summary: isAmbig && error && error.details ? {
+                candidates: error.details.candidates || [],
+                attribution: error.details.attribution || null,
+                modelError: modelError || ''
+              } : null,
+              error: isAmbig ? '' : String((error && error.message) || error)
+            })
+          }
           throw error
+        }
+        if (traceId) {
+          const act = (result && result.decision && result.decision.action) || (result && result.pending ? 'pending' : 'new')
+          pushTraceStep(traceId, result && result.pending ? 'candidates_ready' : 'dispatched', {
+            status: result && result.pending ? 'ambiguous' : 'done',
+            stepStatus: 'done',
+            label: result && result.pending ? '已入待确认队列' : (act === 'append' ? '已追加到会话' : '已落卡派工'),
+            detail: result && result.project ? (result.project.title || result.project.rootPath || '') : (result && result.task ? result.task.title || '' : ''),
+            summary: {
+              action: act,
+              projectTitle: (result && result.project && (result.project.title || result.project.rootPath)) || '',
+              taskTitle: (result && result.task && result.task.title) || '',
+              taskId: (result && result.task && result.task.id) || '',
+              sessionId: (result && result.task && (result.task.assignmentSessionId || result.task.sessionId)) || '',
+              confidence: (result && result.decision && result.decision.confidence) ?? null,
+              reason: (result && result.decision && result.decision.attribution && result.decision.attribution.reason) || ''
+            }
+          })
         }
         /* 追加到已有卡片时，直接把这句话投进那张卡的会话。 */
         if (result.task && result.decision && result.decision.action === 'append') {

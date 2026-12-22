@@ -206,6 +206,92 @@ __cockpitCapture({
     var BRAIN_WS_SOURCES_KEY = 'dsh.my-taskboard.brain.wsSources.v1'
     /* 「不作为来源」的会话：进消息时直接忽略，而不是交给模型判定。 */
     var BRAIN_WS_IGNORED_KEY = 'dsh.my-taskboard.brain.wsSourcesIgnored.v1'
+    /* ACP 历史中间节点分叉后的「前情交接摘要」：
+     * 宿主日志已精确截断到分叉节点，但外部 ACP Agent 协议（session/fork）不支持按
+     * atSeq 回滚内部上下文；因此这里保存截至分叉节点的精简历史摘要，等用户在该分叉
+     * 会话里发第一条追问时自动前置带入新起的 ACP 上下文，发完即销毁。 */
+    var BRAIN_ACP_FORK_CTX_KEY = 'dsh.my-taskboard.brain.acpForkContext.v1'
+
+    function readAcpForkContexts() {
+      try {
+        var value = JSON.parse(localStorage.getItem(BRAIN_ACP_FORK_CTX_KEY) || '{}')
+        return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
+      } catch (error) { return {} }
+    }
+    function saveAcpForkContexts(map) {
+      try {
+        var keys = Object.keys(map || {})
+        if (keys.length > 30) {
+          keys.sort(function (a, b) {
+            return Number((map[b] && map[b].at) || 0) - Number((map[a] && map[a].at) || 0)
+          })
+          var trimmed = {}
+          for (var i = 0; i < 30; i++) trimmed[keys[i]] = map[keys[i]]
+          map = trimmed
+        }
+        localStorage.setItem(BRAIN_ACP_FORK_CTX_KEY, JSON.stringify(map || {}))
+      } catch (error) { /* ignore */ }
+    }
+    function getAcpForkContext(sessionId) {
+      if (!sessionId) return null
+      var map = readAcpForkContexts()
+      var item = map[String(sessionId)]
+      return item && typeof item === 'object' && item.summary ? item : null
+    }
+    function saveAcpForkContext(sessionId, entry) {
+      if (!sessionId || !entry || !entry.summary) return
+      var map = readAcpForkContexts()
+      map[String(sessionId)] = Object.assign({}, entry, { at: Date.now() })
+      saveAcpForkContexts(map)
+    }
+    function clearAcpForkContext(sessionId) {
+      if (!sessionId) return
+      var map = readAcpForkContexts()
+      if (!Object.prototype.hasOwnProperty.call(map, String(sessionId))) return
+      delete map[String(sessionId)]
+      saveAcpForkContexts(map)
+    }
+    function formatForkSessionTitle(sourceTitle, stepTag) {
+      var raw = String(sourceTitle || '').trim()
+      if (!raw) return ''
+      var cleaned = raw.replace(/\s*\(分叉·[^)]*\)\s*$/, '').replace(/\s*\(\d+\)\s*$/, '').trim()
+      var tag = String(stepTag || '节点').trim() || '节点'
+      var suffix = ' (分叉·至' + tag + ')'
+      return (cleaned.slice(0, Math.max(12, 180 - suffix.length)) + suffix).slice(0, 200)
+    }
+    function buildAcpForkSummary(turns, cutIndex, sourceTitle, stepTag) {
+      var list = Array.isArray(turns) ? turns : []
+      var end = Number.isSafeInteger(cutIndex) && cutIndex >= 0 ? Math.min(cutIndex, list.length - 1) : list.length - 1
+      if (end < 0) return ''
+      var slice = list.slice(0, end + 1)
+      var clipText = function (v, max) {
+        var s = String(v || '').replace(/\s+/g, ' ').trim()
+        return s.length > max ? s.slice(0, max - 1) + '…' : s
+      }
+      var lines = [
+        '[分叉前情上下文：本会话从「' + clipText(sourceTitle || '原会话', 60) + '」的「' + String(stepTag || ('改' + end)) + '」节点分叉而来，共保留截至该节点的 ' + slice.length + ' 步对话（该节点之后的对话已裁切丢弃，请勿沿用任何后续改动）：]'
+      ]
+      var totalLen = lines[0].length
+      var MAX_SUMMARY_CHARS = 4500
+      for (var i = 0; i < slice.length; i++) {
+        var t = slice[i] || {}
+        var isRecent = i >= slice.length - 2
+        var tag = i === 0 ? '初始' : '改' + i
+        var req = clipText(t.text || '（空）', isRecent ? 320 : 140)
+        var rep = clipText(t.reply || '', isRecent ? 650 : 200)
+        var block = (i + 1) + '. [' + tag + '] 用户：' + req + (rep ? '\n   助手要点：' + rep : '')
+        if (totalLen + block.length > MAX_SUMMARY_CHARS && i < slice.length - 1) {
+          if (i === slice.length - 2) {
+            lines.push('…（中间部分节点已省略以控制长度）')
+          }
+          continue
+        }
+        lines.push(block)
+        totalLen += block.length + 1
+      }
+      lines.push('[以上为截至分叉节点的前情上下文，请直接基于此处理下面的新指令：]')
+      return lines.join('\n')
+    }
 
     function readBrainArchives() {
       try {
@@ -2817,6 +2903,16 @@ __cockpitCapture({
     }
 
 
+    var JARVIS_THEMES = {
+      stark:   { hex: '#38bdf8', rgb: '56,189,248',  hi: '#bae6fd', hiRgb: '186,230,253', lo: '#0284c7', loRgb: '2,132,199',   ringRgb: '104,196,252', coreHex: '#38bdf8', coreAlt: '#7dd3fc', text: '#e2f6ff' },
+      apex:    { hex: '#e879f9', rgb: '232,121,249', hi: '#fbcfe8', hiRgb: '251,207,232', lo: '#a855f7', loRgb: '168,85,247',  ringRgb: '236,118,224', coreHex: '#e879f9', coreAlt: '#f472b6', text: '#fdf4ff' },
+      gold:    { hex: '#fbbf24', rgb: '251,191,36',  hi: '#fef08a', hiRgb: '254,240,138', lo: '#d97706', loRgb: '217,119,6',   ringRgb: '255,196,84',  coreHex: '#fbbf24', coreAlt: '#fde047', text: '#fef9c3' },
+      crimson: { hex: '#f87171', rgb: '248,113,113', hi: '#fecaca', hiRgb: '254,202,202', lo: '#dc2626', loRgb: '220,38,38',   ringRgb: '252,108,108', coreHex: '#f87171', coreAlt: '#fca5a5', text: '#fee2e2' }
+    }
+    function jarvisThemeOf(skin) {
+      return JARVIS_THEMES[skin] || JARVIS_THEMES.stark
+    }
+
     function renderBrainCrystal(x, y, radius, color, id, options) {
       options = options || {}
       var r = Math.max(.5, radius - .4), core = !!options.core
@@ -4666,6 +4762,183 @@ __cockpitCapture({
       'html:not([data-dtb-skin="app"]) .dtb-brain .dtb-tab-badge{border:1.5px solid rgba(8,20,32,.82)}',
       /* ── 工作台内嵌记忆星轨图谱 ─────────────────────────────────────────── */
       '.dtb-brain-tool.memory-graph.on{border-color:rgba(56,182,255,.72);background:rgba(56,182,255,.22);color:#7dd3fc}',
+      '.dtb-brain-tool.jarvis.on,.dtb-brain-tool.jarvis:hover{border-color:rgba(34,211,238,.78);background:rgba(6,182,212,.22);color:#67e8f9;box-shadow:0 0 12px rgba(34,211,238,.28)}',
+      /* ── JARVIS 主题切换按钮 & 极简滚动条 & openclaw 横线分栏标题 ─────────── */
+      '.dtb-jarvis-theme-bar{display:flex;align-items:center;gap:4px}',
+      '.dtb-jarvis-theme-btn{padding:2px 7px;border-radius:999px;border:1px solid rgba(255,255,255,.16);background:rgba(4,16,30,.55);color:rgba(224,242,254,.76);font-size:10px;letter-spacing:.04em;cursor:pointer;transition:border-color .15s,background .15s,color .15s}',
+      '.dtb-jarvis-theme-btn.on,.dtb-jarvis-theme-btn:hover{border-color:rgba(56,189,248,.68);background:rgba(14,165,233,.24);color:#fff}',
+      '.dtb-jarvis-backdrop.theme-gold{background:radial-gradient(ellipse 56% 52% at 38% 52%,rgba(255,191,0,.12),transparent 66%),radial-gradient(ellipse 46% 42% at 72% 28%,rgba(245,158,11,.07),transparent 64%),repeating-linear-gradient(0deg,rgba(255,191,0,.032) 0 1px,transparent 1px 46px),repeating-linear-gradient(90deg,rgba(255,191,0,.032) 0 1px,transparent 1px 46px),radial-gradient(ellipse 120% 120% at 50% 50%,#141008 24%,#090704 65%,#030201 100%)}',
+      '.dtb-jarvis-backdrop.theme-gold .dtb-jarvis-corner,.dtb-jarvis-backdrop.theme-gold .dtb-jarvis-card{border-color:rgba(255,191,0,.38)}',
+      '.dtb-jarvis-backdrop.theme-gold .dtb-jarvis-card-head,.dtb-jarvis-backdrop.theme-gold .dtb-jarvis-title{color:#fde68a}',
+      '.dtb-jarvis-backdrop.theme-crimson{background:radial-gradient(ellipse 56% 52% at 38% 52%,rgba(239,68,68,.12),transparent 66%),radial-gradient(ellipse 46% 42% at 72% 28%,rgba(249,115,22,.07),transparent 64%),repeating-linear-gradient(0deg,rgba(239,68,68,.03) 0 1px,transparent 1px 46px),repeating-linear-gradient(90deg,rgba(239,68,68,.03) 0 1px,transparent 1px 46px),radial-gradient(ellipse 120% 120% at 50% 50%,#16090b 24%,#0b0405 65%,#030101 100%)}',
+      '.dtb-jarvis-backdrop.theme-crimson .dtb-jarvis-corner,.dtb-jarvis-backdrop.theme-crimson .dtb-jarvis-card{border-color:rgba(248,113,113,.4)}',
+      '.dtb-jarvis-backdrop.theme-crimson .dtb-jarvis-card-head,.dtb-jarvis-backdrop.theme-crimson .dtb-jarvis-title{color:#fca5a5}',
+      '.dtb-jarvis-backdrop.theme-apex{background:radial-gradient(ellipse 56% 52% at 38% 52%,rgba(244,114,182,.13),transparent 66%),radial-gradient(ellipse 52% 46% at 62% 48%,rgba(168,85,247,.13),transparent 64%),repeating-linear-gradient(0deg,rgba(232,121,249,.03) 0 1px,transparent 1px 46px),repeating-linear-gradient(90deg,rgba(192,132,252,.03) 0 1px,transparent 1px 46px),radial-gradient(ellipse 120% 120% at 50% 50%,#15091c 24%,#0a0410 65%,#030105 100%)}',
+      '.dtb-jarvis-backdrop.theme-apex .dtb-jarvis-corner,.dtb-jarvis-backdrop.theme-apex .dtb-jarvis-card{border-color:rgba(232,121,249,.46)}',
+      '.dtb-jarvis-backdrop.theme-apex .dtb-jarvis-card-head,.dtb-jarvis-backdrop.theme-apex .dtb-jarvis-title{color:#f5d0fe}',
+      '.dtb-jarvis-backdrop.theme-apex .dtb-jarvis-card-head-line{background:linear-gradient(to right,transparent,rgba(232,121,249,.48),transparent)}',
+      '.dtb-jarvis-side-col::-webkit-scrollbar{width:4px}',
+      '.dtb-jarvis-side-col::-webkit-scrollbar-track{background:rgba(0,0,0,.18)}',
+      '.dtb-jarvis-side-col::-webkit-scrollbar-thumb{background:rgba(56,189,248,.28);border-radius:2px}',
+      '.dtb-jarvis-side-col::-webkit-scrollbar-thumb:hover{background:rgba(56,189,248,.68)}',
+      '.dtb-jarvis-card-head-line{flex:1;height:1px;background:linear-gradient(to right,transparent,rgba(56,189,248,.42),transparent)}',
+      '.dtb-jarvis-backdrop.theme-gold .dtb-jarvis-card-head-line{background:linear-gradient(to right,transparent,rgba(255,191,0,.45),transparent)}',
+      '.dtb-jarvis-backdrop.theme-crimson .dtb-jarvis-card-head-line{background:linear-gradient(to right,transparent,rgba(248,113,113,.45),transparent)}',
+      /* ── JARVIS 全画布沉浸式 3D HUD 视图（融合 5 项目 UI 精髓 + 全局实时运行驱动） ── */
+      '.dtb-jarvis-backdrop{position:absolute;inset:0;z-index:3;display:flex;flex-direction:column;background:radial-gradient(ellipse 56% 52% at 38% 52%,rgba(0,229,255,.11),transparent 66%),radial-gradient(ellipse 46% 42% at 72% 28%,rgba(245,166,35,.06),transparent 64%),repeating-linear-gradient(0deg,rgba(0,229,255,.032) 0 1px,transparent 1px 46px),repeating-linear-gradient(90deg,rgba(0,229,255,.032) 0 1px,transparent 1px 46px),radial-gradient(ellipse 120% 120% at 50% 50%,#07101b 24%,#03070e 65%,#010205 100%);color:#e2f6ff;font-family:"Inter","Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;overflow:hidden}',
+      '.dtb-jarvis-backdrop.bg-sync{background:transparent!important}',
+      '.dtb-jarvis-backdrop.bg-sync .dtb-jarvis-shell::before{display:none}',
+      '.dtb-jarvis-backdrop.bg-sync .dtb-jarvis-stage-bg::before{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle at 50% 51%,rgba(2,8,18,.56) 0%,rgba(2,8,18,.28) 42%,transparent 72%)}',
+      '.dtb-jarvis-backdrop.bg-sync.no-sync-pad .dtb-jarvis-stage-bg::before{display:none}',
+      '.dtb-jarvis-backdrop.bg-sync .dtb-jarvis-canvas{filter:drop-shadow(0 0 6px rgba(0,0,0,.78)) brightness(1.36) contrast(1.08) saturate(1.28)}',
+      '.dtb-jarvis-backdrop:not(.bg-sync) .dtb-jarvis-canvas{filter:brightness(1.32) contrast(1.06) saturate(1.24)}',
+      '.dtb-jarvis-settings{position:absolute;top:52px;right:12px;z-index:25;width:258px;max-height:calc(100% - 76px);overflow:auto;padding:12px 13px 13px;border-radius:12px;border:1px solid rgba(56,189,248,.34);background:rgba(6,16,30,.86);backdrop-filter:blur(16px) saturate(140%);box-shadow:0 14px 36px rgba(0,0,0,.52),inset 0 1px 0 rgba(255,255,255,.07);color:#e2f6ff;display:flex;flex-direction:column;gap:9px;pointer-events:auto;font-size:12px}',
+      '.dtb-jarvis-backdrop.theme-apex .dtb-jarvis-settings{border-color:rgba(232,121,249,.46)}',
+      '.dtb-jarvis-backdrop.theme-gold .dtb-jarvis-settings{border-color:rgba(251,191,36,.44)}',
+      '.dtb-jarvis-backdrop.theme-crimson .dtb-jarvis-settings{border-color:rgba(248,113,113,.44)}',
+      '.dtb-jarvis-set-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:6px;border-bottom:1px solid rgba(255,255,255,.1)}',
+      '.dtb-jarvis-set-title{font-size:12px;font-weight:700;letter-spacing:.08em;color:#f0f9ff}',
+      '.dtb-jarvis-set-close{width:22px;height:22px;border:0;border-radius:6px;background:transparent;color:rgba(203,234,255,.72);font-size:15px;line-height:1;cursor:pointer}',
+      '.dtb-jarvis-set-close:hover{background:rgba(255,255,255,.1);color:#fff}',
+      '.dtb-jarvis-set-sec{font-size:10px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:rgba(186,230,253,.66);margin-top:2px}',
+      '.dtb-jarvis-set-seg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}',
+      '.dtb-jarvis-set-seg.cols4{grid-template-columns:repeat(4,minmax(0,1fr))}',
+      '.dtb-jarvis-set-pill{padding:5px 6px;border-radius:7px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.04);color:rgba(224,242,254,.8);font-size:11px;cursor:pointer;text-align:center;transition:border-color .14s,background .14s,color .14s}',
+      '.dtb-jarvis-set-pill:hover{border-color:rgba(255,255,255,.32);color:#fff}',
+      '.dtb-jarvis-set-pill.on{border-color:rgba(56,189,248,.78);background:rgba(14,165,233,.24);color:#fff;font-weight:600}',
+      '.dtb-jarvis-backdrop.theme-apex .dtb-jarvis-set-pill.on{border-color:rgba(232,121,249,.86);background:rgba(232,121,249,.24)}',
+      '.dtb-jarvis-backdrop.theme-gold .dtb-jarvis-set-pill.on{border-color:rgba(251,191,36,.82);background:rgba(251,191,36,.24)}',
+      '.dtb-jarvis-backdrop.theme-crimson .dtb-jarvis-set-pill.on{border-color:rgba(248,113,113,.82);background:rgba(248,113,113,.24)}',
+      '.dtb-jarvis-set-slider{display:flex;flex-direction:column;gap:4px}',
+      '.dtb-jarvis-set-slider-row{display:flex;align-items:center;justify-content:space-between;font-size:11px;color:rgba(224,242,254,.86)}',
+      '.dtb-jarvis-set-slider-val{font-family:"JetBrains Mono","Cascadia Mono",monospace;font-size:10px;color:rgba(186,230,253,.78)}',
+      '.dtb-jarvis-set-slider input[type="range"]{width:100%;height:4px;accent-color:#38bdf8;cursor:pointer}',
+      '.dtb-jarvis-backdrop.theme-apex .dtb-jarvis-set-slider input[type="range"]{accent-color:#e879f9}',
+      '.dtb-jarvis-backdrop.theme-gold .dtb-jarvis-set-slider input[type="range"]{accent-color:#fbbf24}',
+      '.dtb-jarvis-backdrop.theme-crimson .dtb-jarvis-set-slider input[type="range"]{accent-color:#f87171}',
+      '.dtb-jarvis-set-toggle{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:rgba(224,242,254,.88);cursor:pointer;user-select:none;padding:2px 0}',
+      '.dtb-jarvis-set-toggle input{width:14px;height:14px;accent-color:#38bdf8;cursor:pointer}',
+      '.dtb-jarvis-backdrop.theme-apex .dtb-jarvis-set-toggle input{accent-color:#e879f9}',
+      '.dtb-jarvis-backdrop.theme-gold .dtb-jarvis-set-toggle input{accent-color:#fbbf24}',
+      '.dtb-jarvis-backdrop.theme-crimson .dtb-jarvis-set-toggle input{accent-color:#f87171}',
+      '.dtb-jarvis-set-sep{height:1px;background:rgba(255,255,255,.09);margin:1px 0}',
+      '.dtb-jarvis-set-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:2px}',
+      '.dtb-jarvis-focus-wrap{display:inline-flex;align-items:center}',
+      '.dtb-jarvis-focus-wrap .dtb-brain-focustrigger{height:24px;padding:0 8px;font-size:11px;border-radius:999px}',
+      '.dtb-jarvis-shell>.dtb-brain-focusbar{position:absolute;top:46px;right:14px;left:auto;z-index:26;max-width:min(520px,calc(100% - 28px))}',
+      '.dtb-jarvis-shell.compact>.dtb-brain-focusbar{top:38px;left:10px;right:auto;max-width:calc(100% - 20px)}',
+      '.dtb-jarvis-backdrop.bg-sync .dtb-jarvis-head,.dtb-jarvis-backdrop.bg-sync .dtb-jarvis-mini-bar{background:linear-gradient(to bottom,rgba(4,14,24,.34),transparent);border-bottom-color:var(--dtb-glass-edge,rgba(172,220,240,.2))}',
+      '.dtb-jarvis-backdrop.bg-sync .dtb-jarvis-legend,.dtb-jarvis-backdrop.bg-sync .dtb-jarvis-card{background:var(--dtb-glass-dense-tint,rgba(6,18,28,.45));border-color:var(--dtb-glass-edge,rgba(172,220,240,.22));backdrop-filter:blur(12px)}',
+      '.dtb-theme-app .dtb-jarvis-backdrop.bg-sync{background:rgba(8,16,28,.78)!important;backdrop-filter:blur(12px)}',
+      '.dtb-jarvis-corner{position:absolute;width:18px;height:18px;border:1.5px solid rgba(56,189,248,.48);pointer-events:none;z-index:2}',
+      '.dtb-jarvis-corner.tl{top:10px;left:10px;border-right:0;border-bottom:0}',
+      '.dtb-jarvis-corner.tr{top:10px;right:10px;border-left:0;border-bottom:0}',
+      '.dtb-jarvis-corner.bl{bottom:10px;left:10px;border-right:0;border-top:0}',
+      '.dtb-jarvis-corner.br{bottom:10px;right:10px;border-left:0;border-top:0}',
+      '.dtb-jarvis-legend{position:absolute;left:16px;top:14px;z-index:2;display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:5px 12px;border-radius:999px;background:rgba(4,14,26,.68);border:1px solid rgba(56,189,248,.22);backdrop-filter:blur(10px);font-size:10px;color:rgba(203,234,255,.84);pointer-events:none;font-family:"JetBrains Mono","Cascadia Mono",Consolas,monospace}',
+      '.dtb-jarvis-legend-item{display:flex;align-items:center;gap:5px;white-space:nowrap}',
+      '.dtb-jarvis-legend-dot{width:7px;height:7px;border-radius:50%;flex:none}',
+      '.dtb-jarvis-legend-dot.ws{background:#38bdf8;box-shadow:0 0 8px #38bdf8}',
+      '.dtb-jarvis-legend-dot.mem{background:#7dd3fc;box-shadow:0 0 8px #7dd3fc}',
+      '.dtb-jarvis-legend-dot.tool{background:#38bdf8;box-shadow:0 0 8px #38bdf8;border-radius:1.5px;transform:rotate(45deg)}',
+      '.dtb-jarvis-legend-dot.skill{background:#bae6fd;box-shadow:0 0 8px #bae6fd;border-radius:1.5px;transform:rotate(45deg)}',
+      '.dtb-jarvis-legend-dot.chat{background:#e0f2fe;box-shadow:0 0 7px #7dd3fc;width:6px;height:6px}',
+      '.dtb-jarvis-backdrop.theme-apex .dtb-jarvis-legend-dot.skill,.dtb-jarvis-backdrop.theme-apex .dtb-jarvis-legend-dot.tool,.dtb-jarvis-backdrop.theme-apex .dtb-jarvis-legend-dot.ws{background:#f472b6;box-shadow:0 0 8px #f472b6}',
+      '.dtb-jarvis-backdrop.theme-apex .dtb-jarvis-legend-dot.mem,.dtb-jarvis-backdrop.theme-apex .dtb-jarvis-legend-dot.chat{background:#c084fc;box-shadow:0 0 8px #c084fc}',
+      '.dtb-jarvis-backdrop.theme-apex .dtb-jarvis-dot.running,.dtb-jarvis-backdrop.theme-apex .dtb-jarvis-dot.routing{background:#e879f9;box-shadow:0 0 14px #e879f9}',
+      '.dtb-jarvis-backdrop.theme-apex .dtb-jarvis-phase.running,.dtb-jarvis-backdrop.theme-apex .dtb-jarvis-run-item{border-color:rgba(232,121,249,.52);background:rgba(232,121,249,.16);color:#f5d0fe}',
+      '.dtb-jarvis-backdrop.theme-apex .dtb-jarvis-run-tag{background:rgba(244,114,182,.26);color:#fbcfe8}',
+      '.dtb-jarvis-backdrop.theme-apex .dtb-jarvis-theme-btn.on,.dtb-jarvis-backdrop.theme-apex .dtb-jarvis-theme-btn:hover{border-color:rgba(232,121,249,.78);background:rgba(232,121,249,.24);color:#fff}',
+      '.dtb-jarvis-backdrop.theme-gold .dtb-jarvis-legend-dot.skill,.dtb-jarvis-backdrop.theme-gold .dtb-jarvis-legend-dot.tool,.dtb-jarvis-backdrop.theme-gold .dtb-jarvis-legend-dot.ws,.dtb-jarvis-backdrop.theme-gold .dtb-jarvis-legend-dot.mem,.dtb-jarvis-backdrop.theme-gold .dtb-jarvis-legend-dot.chat{background:#fbbf24;box-shadow:0 0 8px #fbbf24}',
+      '.dtb-jarvis-backdrop.theme-gold .dtb-jarvis-dot.running,.dtb-jarvis-backdrop.theme-gold .dtb-jarvis-dot.routing{background:#fbbf24;box-shadow:0 0 14px #fbbf24}',
+      '.dtb-jarvis-backdrop.theme-gold .dtb-jarvis-phase.running,.dtb-jarvis-backdrop.theme-gold .dtb-jarvis-run-item{border-color:rgba(251,191,36,.52);background:rgba(251,191,36,.16);color:#fef3c7}',
+      '.dtb-jarvis-backdrop.theme-gold .dtb-jarvis-run-tag{background:rgba(251,191,36,.24);color:#fde68a}',
+      '.dtb-jarvis-backdrop.theme-gold .dtb-jarvis-theme-btn.on,.dtb-jarvis-backdrop.theme-gold .dtb-jarvis-theme-btn:hover{border-color:rgba(251,191,36,.75);background:rgba(251,191,36,.24);color:#fff}',
+      '.dtb-jarvis-backdrop.theme-crimson .dtb-jarvis-legend-dot.skill,.dtb-jarvis-backdrop.theme-crimson .dtb-jarvis-legend-dot.tool,.dtb-jarvis-backdrop.theme-crimson .dtb-jarvis-legend-dot.ws,.dtb-jarvis-backdrop.theme-crimson .dtb-jarvis-legend-dot.mem,.dtb-jarvis-backdrop.theme-crimson .dtb-jarvis-legend-dot.chat{background:#f87171;box-shadow:0 0 8px #f87171}',
+      '.dtb-jarvis-backdrop.theme-crimson .dtb-jarvis-dot.running,.dtb-jarvis-backdrop.theme-crimson .dtb-jarvis-dot.routing{background:#f87171;box-shadow:0 0 14px #f87171}',
+      '.dtb-jarvis-backdrop.theme-crimson .dtb-jarvis-phase.running,.dtb-jarvis-backdrop.theme-crimson .dtb-jarvis-run-item{border-color:rgba(248,113,113,.52);background:rgba(248,113,113,.16);color:#fee2e2}',
+      '.dtb-jarvis-backdrop.theme-crimson .dtb-jarvis-run-tag{background:rgba(248,113,113,.24);color:#fecaca}',
+      '.dtb-jarvis-backdrop.theme-crimson .dtb-jarvis-theme-btn.on,.dtb-jarvis-backdrop.theme-crimson .dtb-jarvis-theme-btn:hover{border-color:rgba(248,113,113,.75);background:rgba(248,113,113,.24);color:#fff}',
+      '.dtb-jarvis-canvas.clickable{cursor:pointer}',
+      '.dtb-jarvis-telemetry{position:absolute;left:18px;top:16px;z-index:2;display:flex;flex-direction:column;gap:8px;min-width:190px;pointer-events:none;font-family:"JetBrains Mono","Cascadia Mono",Consolas,monospace}',
+      '.dtb-jarvis-trow{display:flex;align-items:center;gap:8px;font-size:11px;letter-spacing:.06em}',
+      '.dtb-jarvis-tarrow{color:rgba(56,189,248,.7);font-size:9px}',
+      '.dtb-jarvis-tlabel{width:76px;color:rgba(186,230,253,.62);text-transform:uppercase}',
+      '.dtb-jarvis-tval{font-weight:700;color:#f0f9ff;text-shadow:0 0 8px rgba(56,189,248,.35)}',
+      '.dtb-jarvis-tval.warn{color:#fcd34d;text-shadow:0 0 8px rgba(245,158,11,.45)}',
+      '.dtb-jarvis-tval.live{color:#6ee7b7;text-shadow:0 0 8px rgba(16,185,129,.45)}',
+      '.dtb-jarvis-run-item{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:7px 9px;border-radius:8px;border:1px solid rgba(56,189,248,.34);background:rgba(14,116,144,.2);color:#e0f2fe;font-size:11px;text-align:left;cursor:pointer;transition:border-color .15s,background .15s}',
+      '.dtb-jarvis-run-item:hover{border-color:rgba(125,211,252,.78);background:rgba(14,165,233,.28)}',
+      '.dtb-jarvis-run-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}',
+      '.dtb-jarvis-run-tag{font-size:10px;padding:1px 6px;border-radius:999px;background:rgba(56,189,248,.24);color:#bae6fd;flex:none}',
+      '.dtb-jarvis-run-tag.warn{background:rgba(245,158,11,.22);color:#fcd34d}',
+      '.dtb-jarvis-shell{position:relative;flex:1;min-height:0;width:100%;height:100%;display:flex;flex-direction:column;overflow:hidden}',
+      '.dtb-jarvis-shell::before{content:"";position:absolute;inset:0;z-index:1;pointer-events:none;background:repeating-linear-gradient(to bottom,rgba(56,189,248,.01) 0,rgba(56,189,248,.01) 1px,transparent 1px,transparent 4px);opacity:.28}',
+      '.dtb-jarvis-stage-bg{position:absolute;inset:0;z-index:0;display:flex;align-items:center;justify-content:center;pointer-events:auto}',
+      '.dtb-jarvis-head{position:relative;z-index:3;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 276px 12px 18px;border-bottom:1px solid rgba(56,189,248,.14);background:linear-gradient(to bottom,rgba(2,10,20,.72),rgba(2,10,20,.15))}',
+      '.dtb-jarvis-brand{display:flex;align-items:center;gap:10px;min-width:0}',
+      '.dtb-jarvis-dot{width:9px;height:9px;border-radius:50%;flex:none;background:#22d3ee;box-shadow:0 0 12px #22d3ee}',
+      '.dtb-jarvis-dot.routing{background:#38bdf8;box-shadow:0 0 14px #38bdf8;animation:dtb-jv-pulse .9s ease-in-out infinite}',
+      '.dtb-jarvis-dot.ambiguous{background:#f59e0b;box-shadow:0 0 14px #f59e0b;animation:dtb-jv-pulse 1.1s ease-in-out infinite}',
+      '.dtb-jarvis-dot.running{background:#38bdf8;box-shadow:0 0 14px #38bdf8;animation:dtb-jv-pulse 1.2s ease-in-out infinite}',
+      '.dtb-jarvis-dot.error{background:#ef4444;box-shadow:0 0 14px #ef4444}',
+      '@keyframes dtb-jv-pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(1.25)}}',
+      '.dtb-jarvis-title{font-size:13px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#cffafe;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+      '.dtb-jarvis-phase{font-size:10px;font-weight:700;padding:2px 9px;border-radius:999px;border:1px solid rgba(56,189,248,.38);background:rgba(14,165,233,.16);color:#7dd3fc;letter-spacing:.1em;text-transform:uppercase;flex:none}',
+      '.dtb-jarvis-phase.ambiguous{border-color:rgba(245,158,11,.5);background:rgba(245,158,11,.18);color:#fcd34d}',
+      '.dtb-jarvis-phase.running{border-color:rgba(56,189,248,.55);background:rgba(14,165,233,.2);color:#bae6fd}',
+      '.dtb-jarvis-phase.error{border-color:rgba(239,68,68,.5);background:rgba(239,68,68,.18);color:#fca5a5}',
+      '.dtb-jarvis-head-right{display:flex;align-items:center;gap:10px;font-size:11px;color:rgba(186,230,253,.72);white-space:nowrap;flex:none}',
+      '.dtb-jarvis-body{position:relative;z-index:2;flex:1;min-height:0;display:flex;align-items:stretch;justify-content:flex-end;padding:16px 18px 10px;pointer-events:none}',
+      '.dtb-jarvis-core-caption{position:absolute;left:50%;bottom:124px;transform:translateX(-50%);z-index:2;text-align:center;display:flex;flex-direction:column;gap:3px;max-width:min(540px,80%);padding:6px 14px;border-radius:999px;background:rgba(2,12,24,.58);border:1px solid rgba(56,189,248,.18);backdrop-filter:blur(8px);pointer-events:none}',
+      '.dtb-jarvis-canvas{width:100%;height:100%;display:block;cursor:grab;touch-action:none}',
+      '.dtb-jarvis-canvas.dragging{cursor:grabbing}',
+      '.dtb-jarvis-canvas.clickable{cursor:pointer}',
+      '.dtb-jarvis-core-main{font-size:13px;font-weight:600;color:#e0f2fe;letter-spacing:.03em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+      '.dtb-jarvis-core-sub{font-size:11px;color:rgba(186,230,253,.72);line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+      '.dtb-jarvis-side-col{width:min(320px,38%);min-width:210px;max-height:100%;display:flex;flex-direction:column;gap:8px;overflow:auto;padding-right:2px;pointer-events:auto}',
+      '.dtb-jarvis-mini-bar{position:relative;z-index:3;display:flex;align-items:center;gap:6px;padding:8px 10px;padding-right:262px;flex-wrap:wrap}',
+      '.dtb-brain-tools-sep{width:1px;height:14px;margin:0 2px;background:rgba(148,163,184,.28);flex:none}',
+      '.dtb-jarvis-mini-chip{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;border:1px solid rgba(56,189,248,.26);background:rgba(4,16,30,.72);backdrop-filter:blur(10px);font-size:11px;font-weight:600;color:#e0f2fe;cursor:pointer}',
+      '.dtb-jarvis-mini-chip:hover,.dtb-jarvis-mini-chip.on{border-color:rgba(56,189,248,.7);background:rgba(14,165,233,.24);color:#fff}',
+      '.dtb-jarvis-shell.compact .dtb-jarvis-body{padding:8px 10px}',
+      '.dtb-jarvis-shell.compact .dtb-jarvis-legend{top:6px;left:10px;gap:8px;padding:3px 8px;font-size:9px}',
+      '.dtb-jarvis-shell.compact .dtb-jarvis-side-col{width:min(240px,54%);min-width:160px}',
+      '.dtb-jarvis-shell.compact .dtb-jarvis-card{padding:8px 10px;gap:6px}',
+      '.dtb-jarvis-shell.compact .dtb-jarvis-foot{padding:7px 10px}',
+      '.dtb-jarvis-shell.compact .dtb-jarvis-corner{width:12px;height:12px}',
+      '.dtb-jarvis-card-dismiss{border:0;background:transparent;color:rgba(186,230,253,.6);font-size:14px;line-height:1;cursor:pointer;padding:0 2px}',
+      '.dtb-jarvis-card-dismiss:hover{color:#fff}',
+      '.dtb-jarvis-card{border:1px solid rgba(255,255,255,.09);border-top-color:rgba(56,189,248,.34);border-radius:12px;background:rgba(8,16,30,.64);backdrop-filter:blur(14px) saturate(150%);box-shadow:0 8px 32px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.05);padding:12px 14px;display:flex;flex-direction:column;gap:8px}',
+      '.dtb-jarvis-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#7dd3fc;padding-bottom:6px;border-bottom:1px solid rgba(56,189,248,.14)}',
+      '.dtb-jarvis-card-meta{font-size:11px;font-weight:400;letter-spacing:0;text-transform:none;color:rgba(186,230,253,.65)}',
+      '.dtb-jarvis-steps{display:flex;flex-direction:column;gap:7px}',
+      '.dtb-jarvis-step{display:grid;grid-template-columns:14px 1fr auto;align-items:start;gap:8px;font-size:12px;line-height:1.4}',
+      '.dtb-jarvis-step-dot{width:8px;height:8px;border-radius:50%;margin-top:4px;background:rgba(148,163,184,.35)}',
+      '.dtb-jarvis-step.done .dtb-jarvis-step-dot{background:#10b981;box-shadow:0 0 8px rgba(16,185,129,.7)}',
+      '.dtb-jarvis-step.active .dtb-jarvis-step-dot{background:#38bdf8;box-shadow:0 0 10px rgba(56,189,248,.9);animation:dtb-jv-pulse .9s ease-in-out infinite}',
+      '.dtb-jarvis-step.error .dtb-jarvis-step-dot{background:#ef4444;box-shadow:0 0 8px rgba(239,68,68,.7)}',
+      '.dtb-jarvis-step-label{font-weight:600;color:#e0f2fe}',
+      '.dtb-jarvis-step-detail{font-size:11px;color:rgba(186,230,253,.68);margin-top:1px;word-break:break-word}',
+      '.dtb-jarvis-step-ms{font-size:10px;color:rgba(125,211,252,.6);font-variant-numeric:tabular-nums;white-space:nowrap}',
+      '.dtb-jarvis-cands{display:flex;flex-direction:column;gap:7px}',
+      '.dtb-jarvis-cand{display:flex;flex-direction:column;gap:3px;width:100%;text-align:left;padding:9px 11px;border-radius:10px;border:1px solid rgba(245,158,11,.38);background:rgba(120,53,15,.16);color:#fef3c7;cursor:pointer;transition:border-color .15s,background .15s,transform .15s}',
+      '.dtb-jarvis-cand:hover{border-color:rgba(251,191,36,.85);background:rgba(245,158,11,.24);transform:translateY(-1px)}',
+      '.dtb-jarvis-cand:disabled{opacity:.5;cursor:not-allowed;transform:none}',
+      '.dtb-jarvis-cand-top{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:600}',
+      '.dtb-jarvis-cand-badge{font-size:10px;padding:1px 6px;border-radius:999px;background:rgba(245,158,11,.24);color:#fde68a;white-space:nowrap}',
+      '.dtb-jarvis-cand-reason{font-size:11px;color:rgba(254,243,199,.78);line-height:1.35}',
+      '.dtb-jarvis-exec-row{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px;color:#e0f2fe}',
+      '.dtb-jarvis-exec-snippet{font-size:11px;color:rgba(186,230,253,.78);line-height:1.45;padding:7px 9px;border-radius:8px;background:rgba(8,47,73,.36);border:1px solid rgba(56,189,248,.14);max-height:76px;overflow:auto;white-space:pre-wrap;word-break:break-word}',
+      '.dtb-jarvis-jump{align-self:flex-start;padding:5px 11px;border-radius:8px;border:1px solid rgba(56,189,248,.45);background:rgba(14,165,233,.18);color:#bae6fd;font-size:11px;font-weight:600;cursor:pointer}',
+      '.dtb-jarvis-jump:hover{border-color:#7dd3fc;background:rgba(14,165,233,.32);color:#fff}',
+      '.dtb-jarvis-foot{position:relative;z-index:3;display:flex;align-items:stretch;gap:10px;padding:10px 18px;border-bottom:1px solid rgba(56,189,248,.18);background:rgba(2,10,20,.78);backdrop-filter:blur(14px)}',
+      '.dtb-jarvis-composer-host .dtb-brain-composer{position:static!important;width:100%!important;max-width:none!important;margin:0!important;padding:0!important;background:transparent!important;border:0!important;box-shadow:none!important;backdrop-filter:none!important}',
+      '.dtb-jarvis-composer-host .dtb-brain-composer textarea,.dtb-jarvis-composer-host .dtb-brain-composer input[type="text"]{background:rgba(4,20,36,.84)!important;border-color:rgba(56,189,248,.32)!important;color:#f0f9ff!important}',
+      '.dtb-jarvis-composer-host .dtb-brain-composer textarea:focus,.dtb-jarvis-composer-host .dtb-brain-composer input[type="text"]:focus{border-color:#38bdf8!important;box-shadow:0 0 0 2px rgba(56,189,248,.18)!important}',
+      '.dtb-jarvis-composer-host .dtb-brain-composer .dtb-src-select,.dtb-jarvis-composer-host .dtb-brain-composer .dtb-ingress-effort{background:rgba(4,20,36,.84)!important;border-color:rgba(56,189,248,.28)!important;color:#e0f2fe!important}',
+      '.dtb-jarvis-composer-host .dtb-brain-composer .dtb-ingress-result{display:none!important}',
+      '@media (max-width:780px){.dtb-jarvis-head{padding-right:18px}.dtb-jarvis-side-col{width:100%;min-width:0}.dtb-jarvis-core-caption{display:none}}',
       '.dtb-memgraph{position:absolute;inset:0;z-index:3;overflow:hidden}',
       '.dtb-memgraph-canvas{display:block;width:100%;height:100%;cursor:grab;touch-action:none}',
       '.dtb-memgraph-locate-list{position:absolute;top:44px;left:10px;z-index:7;width:220px;padding:4px;border:1px solid var(--dsw-alias-border-l2,rgba(148,163,184,.25));border-radius:10px;background:color-mix(in srgb,var(--dsw-alias-bg-layer-2,#121620) 88%,transparent);backdrop-filter:blur(14px);box-shadow:0 10px 28px rgba(0,0,0,.28);max-height:220px;overflow:auto}',
@@ -4709,6 +4982,51 @@ __cockpitCapture({
       '.dtb-memgraph-slider input{-webkit-appearance:none;appearance:none;width:100%;height:4px;border-radius:999px;background:rgba(148,163,184,.28);outline:none;cursor:pointer}',
       '.dtb-memgraph-slider input::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:12px;height:12px;border-radius:50%;background:#38b6ff;border:2px solid #fff;cursor:pointer}',
       '.dtb-memgraph-empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;opacity:.75;font-size:13px}',
+      /* ── 记忆星轨图谱接入贾维斯全息 HUD 视觉体系（仅记忆星轨激活 .dtb-jv-holo，关系图谱保持原版样式） ── */
+      '.dtb-brain.dtb-jv-theme-stark{--jv-accent:#38bdf8;--jv-accent-rgb:56,189,248;--jv-hi:#bae6fd;--jv-hi-rgb:186,230,253;--jv-ring-rgb:104,196,252;--jv-alt:#7dd3fc;--jv-text:#e2f6ff;--jv-muted:rgba(186,230,253,.72)}',
+      '.dtb-brain.dtb-jv-theme-apex{--jv-accent:#e879f9;--jv-accent-rgb:232,121,249;--jv-hi:#fbcfe8;--jv-hi-rgb:251,207,232;--jv-ring-rgb:236,118,224;--jv-alt:#f472b6;--jv-text:#fdf4ff;--jv-muted:rgba(245,208,254,.74)}',
+      '.dtb-brain.dtb-jv-theme-gold{--jv-accent:#fbbf24;--jv-accent-rgb:251,191,36;--jv-hi:#fef08a;--jv-hi-rgb:254,240,138;--jv-ring-rgb:255,196,84;--jv-alt:#fde047;--jv-text:#fef9c3;--jv-muted:rgba(254,240,138,.72)}',
+      '.dtb-brain.dtb-jv-theme-crimson{--jv-accent:#f87171;--jv-accent-rgb:248,113,113;--jv-hi:#fecaca;--jv-hi-rgb:254,202,202;--jv-ring-rgb:252,108,108;--jv-alt:#fca5a5;--jv-text:#fee2e2;--jv-muted:rgba(254,202,202,.72)}',
+      '.dtb-brain.dtb-jv-holo.dtb-jv-bg-hud.dtb-jv-theme-stark .dtb-brain-skin-layer{background:radial-gradient(ellipse 56% 52% at 50% 50%,rgba(0,229,255,.1),transparent 66%),repeating-linear-gradient(0deg,rgba(0,229,255,.03) 0 1px,transparent 1px 46px),repeating-linear-gradient(90deg,rgba(0,229,255,.03) 0 1px,transparent 1px 46px),radial-gradient(ellipse 120% 120% at 50% 50%,#07101b 24%,#03070e 65%,#010205 100%)!important;opacity:1}',
+      '.dtb-brain.dtb-jv-holo.dtb-jv-bg-hud.dtb-jv-theme-apex .dtb-brain-skin-layer{background:radial-gradient(ellipse 56% 52% at 44% 50%,rgba(244,114,182,.12),transparent 66%),radial-gradient(ellipse 52% 46% at 58% 48%,rgba(168,85,247,.12),transparent 64%),repeating-linear-gradient(0deg,rgba(232,121,249,.03) 0 1px,transparent 1px 46px),repeating-linear-gradient(90deg,rgba(192,132,252,.03) 0 1px,transparent 1px 46px),radial-gradient(ellipse 120% 120% at 50% 50%,#15091c 24%,#0a0410 65%,#030105 100%)!important;opacity:1}',
+      '.dtb-brain.dtb-jv-holo.dtb-jv-bg-hud.dtb-jv-theme-gold .dtb-brain-skin-layer{background:radial-gradient(ellipse 56% 52% at 50% 50%,rgba(255,191,0,.11),transparent 66%),repeating-linear-gradient(0deg,rgba(255,191,0,.03) 0 1px,transparent 1px 46px),repeating-linear-gradient(90deg,rgba(255,191,0,.03) 0 1px,transparent 1px 46px),radial-gradient(ellipse 120% 120% at 50% 50%,#141008 24%,#090704 65%,#030201 100%)!important;opacity:1}',
+      '.dtb-brain.dtb-jv-holo.dtb-jv-bg-hud.dtb-jv-theme-crimson .dtb-brain-skin-layer{background:radial-gradient(ellipse 56% 52% at 50% 50%,rgba(239,68,68,.11),transparent 66%),repeating-linear-gradient(0deg,rgba(239,68,68,.03) 0 1px,transparent 1px 46px),repeating-linear-gradient(90deg,rgba(239,68,68,.03) 0 1px,transparent 1px 46px),radial-gradient(ellipse 120% 120% at 50% 50%,#16090b 24%,#0b0405 65%,#030101 100%)!important;opacity:1}',
+      '.dtb-brain.dtb-jv-holo.dtb-jv-bg-hud .dtb-brain-skin-layer:before,.dtb-brain.dtb-jv-holo.dtb-jv-bg-hud .dtb-brain-skin-layer:after{display:none}',
+      '.dtb-brain.dtb-jv-holo .dtb-map-corner{position:absolute;width:16px;height:16px;border:1.5px solid rgba(var(--jv-accent-rgb),.46);pointer-events:none;z-index:4}',
+      '.dtb-brain.dtb-jv-holo .dtb-map-corner.tl{top:10px;left:10px;border-right:0;border-bottom:0}',
+      '.dtb-brain.dtb-jv-holo .dtb-map-corner.tr{top:10px;right:10px;border-left:0;border-bottom:0}',
+      '.dtb-brain.dtb-jv-holo .dtb-map-corner.bl{bottom:10px;left:10px;border-right:0;border-top:0}',
+      '.dtb-brain.dtb-jv-holo .dtb-map-corner.br{bottom:10px;right:10px;border-left:0;border-top:0}',
+      '.dtb-brain.dtb-jv-holo .dtb-brain-tools,.dtb-brain.dtb-jv-holo .dtb-brain-focustrigger,.dtb-brain.dtb-jv-holo .dtb-brain-todaytrigger,.dtb-brain.dtb-jv-holo .dtb-neural-search,.dtb-brain.dtb-jv-holo .dtb-neural-search-toggle,.dtb-brain.dtb-jv-holo .dtb-brain-focusbar{background:rgba(5,16,30,.8);border-color:rgba(var(--jv-accent-rgb),.34);color:var(--jv-text);backdrop-filter:blur(14px) saturate(135%);box-shadow:0 8px 26px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.06)}',
+      '.dtb-brain.dtb-jv-holo .dtb-brain-tool{color:var(--jv-muted)}',
+      '.dtb-brain.dtb-jv-holo .dtb-brain-tool:hover{background:rgba(var(--jv-accent-rgb),.18);color:#fff}',
+      '.dtb-brain.dtb-jv-holo .dtb-brain-tool.on,.dtb-brain.dtb-jv-holo .dtb-brain-focustrigger.on,.dtb-brain.dtb-jv-holo .dtb-brain-todaytrigger.on,.dtb-brain.dtb-jv-holo .dtb-neural-search-toggle.on{background:rgba(var(--jv-accent-rgb),.24);border-color:rgba(var(--jv-accent-rgb),.78);color:#fff;box-shadow:0 0 12px rgba(var(--jv-accent-rgb),.28)}',
+      '.dtb-brain.dtb-jv-holo .dtb-brain-focuschip{border-color:rgba(var(--jv-accent-rgb),.28);background:rgba(5,18,34,.72);color:var(--jv-text)}',
+      '.dtb-brain.dtb-jv-holo .dtb-brain-focuschip:hover{border-color:rgba(var(--jv-accent-rgb),.65);color:#fff}',
+      '.dtb-brain.dtb-jv-holo .dtb-brain-focuschip.on{background:rgba(var(--jv-accent-rgb),.26);border-color:rgba(var(--jv-accent-rgb),.85);color:#fff}',
+      '.dtb-brain.dtb-jv-holo .dtb-jv-mini-seg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin-bottom:4px}',
+      '.dtb-brain.dtb-jv-holo .dtb-jv-mini-seg.cols2{grid-template-columns:repeat(2,minmax(0,1fr))}',
+      '.dtb-brain.dtb-jv-holo .dtb-jv-mini-pill{padding:4px 5px;border-radius:6px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.04);color:rgba(224,242,254,.8);font-size:10px;cursor:pointer;text-align:center;transition:border-color .14s,background .14s,color .14s}',
+      '.dtb-brain.dtb-jv-holo .dtb-jv-mini-pill:hover{border-color:rgba(var(--jv-accent-rgb),.55);color:#fff}',
+      '.dtb-brain.dtb-jv-holo .dtb-jv-mini-pill.on{border-color:rgba(var(--jv-accent-rgb),.86);background:rgba(var(--jv-accent-rgb),.24);color:#fff;font-weight:600}',
+      /* 2D 记忆星轨图谱 HUD 面板与控件统一贾维斯风格 */
+      '.dtb-brain.dtb-jv-holo .dtb-memgraph-hud,.dtb-brain.dtb-jv-holo .dtb-memgraph-panel,.dtb-brain.dtb-jv-holo .dtb-memgraph-locate-list{border:1px solid rgba(var(--jv-accent-rgb),.36);background:rgba(5,16,30,.86);color:var(--jv-text);backdrop-filter:blur(16px) saturate(140%);box-shadow:0 12px 32px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.07)}',
+      '.dtb-brain.dtb-jv-holo .dtb-memgraph-hud-badge{background:rgba(var(--jv-accent-rgb),.18);border:1px solid rgba(var(--jv-accent-rgb),.38);color:var(--jv-hi);font-family:"JetBrains Mono","Cascadia Mono",monospace}',
+      '.dtb-brain.dtb-jv-holo .dtb-memgraph-hud-path,.dtb-brain.dtb-jv-holo .dtb-memgraph-hud-meta{color:var(--jv-muted)}',
+      '.dtb-brain.dtb-jv-holo .dtb-memgraph-hud-btn{border-color:rgba(var(--jv-accent-rgb),.34);background:rgba(var(--jv-accent-rgb),.06);color:var(--jv-text)}',
+      '.dtb-brain.dtb-jv-holo .dtb-memgraph-hud-btn:hover{border-color:var(--jv-accent);background:rgba(var(--jv-accent-rgb),.18);color:#fff}',
+      '.dtb-brain.dtb-jv-holo .dtb-memgraph-hud-btn.primary{background:var(--jv-accent);border-color:transparent;color:#05101d;font-weight:700}',
+      '.dtb-brain.dtb-jv-holo .dtb-memgraph-btn{border-color:rgba(var(--jv-accent-rgb),.34);background:rgba(5,16,30,.82);color:var(--jv-text);font-family:"JetBrains Mono","Cascadia Mono",monospace}',
+      '.dtb-brain.dtb-jv-holo .dtb-memgraph-btn:hover{border-color:var(--jv-accent);background:rgba(var(--jv-accent-rgb),.2);color:#fff}',
+      '.dtb-brain.dtb-jv-holo .dtb-memgraph-locate-item:hover{background:rgba(var(--jv-accent-rgb),.2)}',
+      '.dtb-brain.dtb-jv-holo .dtb-memgraph-input{border-color:rgba(var(--jv-accent-rgb),.3);background:rgba(3,12,24,.78);color:var(--jv-text)}',
+      '.dtb-brain.dtb-jv-holo .dtb-memgraph-input:focus{border-color:var(--jv-accent)}',
+      '.dtb-brain.dtb-jv-holo .dtb-memgraph-switch.on{background:var(--jv-accent)}',
+      '.dtb-brain.dtb-jv-holo .dtb-memgraph-slider input::-webkit-slider-thumb{background:var(--jv-accent);border-color:var(--jv-hi)}',
+      '.dtb-brain.dtb-jv-holo .dtb-memgraph-sep{background:rgba(var(--jv-accent-rgb),.2)}',
+      '.dtb-brain.dtb-jv-holo .dtb-memgraph-panel-title{color:var(--jv-text);letter-spacing:.06em}',
+      '.dtb-brain.dtb-jv-holo .dtb-memgraph-slider-value{color:var(--jv-hi);font-family:"JetBrains Mono","Cascadia Mono",monospace;opacity:.85}',
+      '.dtb-theme-app .dtb-map-corner{display:none!important}',
       /* ── / 快捷指令菜单（对齐原对话页风格） ─────────────────────────── */
       '.dtb-slash-wrap{position:relative;width:100%}',
       '.dtb-slash-menu{position:fixed;z-index:99999;max-height:280px;overflow-y:auto;padding:6px;border-radius:12px;background:rgba(20,27,38,.96);border:1px solid rgba(148,163,184,.28);box-shadow:0 14px 36px rgba(0,0,0,.52);backdrop-filter:blur(16px);color:#e2e8f0;box-sizing:border-box}',
@@ -5167,24 +5485,88 @@ __cockpitCapture({
       var edgeOpacityMul = typeof style.edgeOpacity === 'number' ? style.edgeOpacity : 1
       var activeId = state.hover || state.selected, activeIdx = activeId ? state.index[activeId] : -1
       var hasFocus = !!activeId
+      var jv = state.jarvisTheme || jarvisThemeOf(state.jarvisSkin)
       var rings = state.ringRadii || [], i, a, b, edge
+      function nodeColorOf(it) { return it && it.isHub ? jv.hex : (it ? it.color : jv.hex) }
+      function drawMgPill(px, py, text, accentCol, alpha, fontSize, isAbove, showDot) {
+        ctx.save()
+        ctx.font = '600 ' + fontSize.toFixed(2) + 'px "JetBrains Mono","Cascadia Mono","PingFang SC","Microsoft YaHei",monospace'
+        var tw = ctx.measureText(text).width
+        var dotSpace = showDot ? fontSize * 0.72 : 0
+        var padX = fontSize * 0.52, padY = fontSize * 0.28
+        var pw = tw + padX * 2 + dotSpace, ph = fontSize + padY * 2
+        var bx = px - pw / 2
+        var by = isAbove ? (py - ph) : py
+        var rad = Math.min(ph * 0.48, 5 / k)
+        ctx.globalAlpha = alpha
+        ctx.beginPath()
+        ctx.moveTo(bx + rad, by)
+        ctx.lineTo(bx + pw - rad, by)
+        ctx.quadraticCurveTo(bx + pw, by, bx + pw, by + rad)
+        ctx.lineTo(bx + pw, by + ph - rad)
+        ctx.quadraticCurveTo(bx + pw, by + ph, bx + pw - rad, by + ph)
+        ctx.lineTo(bx + rad, by + ph)
+        ctx.quadraticCurveTo(bx, by + ph, bx, by + ph - rad)
+        ctx.lineTo(bx, by + rad)
+        ctx.quadraticCurveTo(bx, by, bx + rad, by)
+        ctx.closePath()
+        ctx.fillStyle = state.theme.dark ? 'rgba(4,14,26,0.84)' : 'rgba(255,255,255,0.92)'
+        ctx.fill()
+        ctx.lineWidth = (isAbove ? 1.15 : 0.85) / k
+        ctx.strokeStyle = accentCol || jv.hex
+        ctx.globalAlpha = alpha * (isAbove ? 0.92 : 0.56)
+        ctx.stroke()
+        ctx.globalAlpha = alpha
+        if (showDot) {
+          ctx.fillStyle = accentCol || jv.hex
+          ctx.beginPath()
+          ctx.arc(bx + padX + fontSize * 0.22, by + ph * 0.5, Math.max(1.2 / k, fontSize * 0.16), 0, MG_TAU)
+          ctx.fill()
+        }
+        ctx.fillStyle = state.theme.dark ? (isAbove ? '#ffffff' : jv.text) : state.theme.text
+        ctx.textAlign = 'left'
+        ctx.textBaseline = 'middle'
+        ctx.fillText(text, bx + padX + dotSpace, by + ph * 0.52)
+        ctx.restore()
+      }
       if (showOrbits && rings.length) {
-        ctx.save(); ctx.lineWidth = 1.05 / k; ctx.setLineDash([5 / k, 5 / k])
+        ctx.save()
         for (var rIdx = 0; rIdx < rings.length; rIdx++) {
-          var rAlpha = Math.max(0.1, 0.36 - rIdx * 0.065) * (hasFocus ? 0.65 : 1)
-          ctx.strokeStyle = state.theme.dark ? 'rgba(148,163,184,' + rAlpha.toFixed(2) + ')' : 'rgba(100,116,139,' + (rAlpha * 0.85).toFixed(2) + ')'
-          ctx.beginPath(); ctx.arc(0, 0, rings[rIdx], 0, MG_TAU); ctx.stroke()
+          var ringR = rings[rIdx]
+          var rAlpha = Math.max(0.11, 0.34 - rIdx * 0.055) * (hasFocus ? 0.62 : 1)
+          ctx.setLineDash([])
+          ctx.lineWidth = 0.7 / k
+          ctx.strokeStyle = 'rgba(' + jv.ringRgb + ',' + (rAlpha * 0.55).toFixed(3) + ')'
+          ctx.beginPath(); ctx.arc(0, 0, ringR, 0, MG_TAU); ctx.stroke()
+          ctx.lineWidth = 1.05 / k
+          ctx.setLineDash([8 / k, 10 / k])
+          ctx.strokeStyle = 'rgba(' + jv.ringRgb + ',' + rAlpha.toFixed(3) + ')'
+          ctx.beginPath(); ctx.arc(0, 0, ringR, 0, MG_TAU); ctx.stroke()
+          if (rIdx <= 2) {
+            ctx.setLineDash([])
+            ctx.lineWidth = 0.85 / k
+            ctx.strokeStyle = 'rgba(' + jv.hiRgb + ',' + (rAlpha * 0.82).toFixed(3) + ')'
+            ctx.beginPath()
+            var tickCount = 24
+            for (var tk = 0; tk < tickCount; tk++) {
+              var tang = (tk / tickCount) * MG_TAU
+              var tLen = (tk % 6 === 0 ? 5.5 : 2.6) / k
+              ctx.moveTo(Math.cos(tang) * (ringR - tLen * 0.4), Math.sin(tang) * (ringR - tLen * 0.4))
+              ctx.lineTo(Math.cos(tang) * (ringR + tLen), Math.sin(tang) * (ringR + tLen))
+            }
+            ctx.stroke()
+          }
         }
         ctx.restore()
       }
       function outerOff(node) {
         var nr = node.r * nodeScale
-        if (node.isHub) return nr + 8 / k
-        if (node.level === 0) return nr + 3.8 / k
-        if (node.level === 1 || (node.isWs && node.level < 0)) return nr + 3 / k
-        return nr + 1.5 / k
+        if (node.isHub) return nr + 8.5 / k
+        if (node.level === 0) return nr + 4.2 / k
+        if (node.level === 1 || (node.isWs && node.level < 0)) return nr + 3.2 / k
+        return nr + 1.8 / k
       }
-      var baseEdgeAlpha = (state.theme.dark ? 0.26 : 0.3) * edgeOpacityMul, fEdges = state.focusEdges
+      var baseEdgeAlpha = (state.theme.dark ? 0.28 : 0.3) * edgeOpacityMul, fEdges = state.focusEdges
       for (i = 0; i < state.edges.length; i++) {
         edge = state.edges[i]; a = state.items[edge.a]; b = state.items[edge.b]
         if (a.hiddenByDomain || b.hiddenByDomain || (!showKeys && (a.isKey || b.isKey)) || (!visible(a) && !visible(b))) continue
@@ -5197,8 +5579,8 @@ __cockpitCapture({
         else if (!edge.isTree && !isSpoke) ctx.setLineDash([3 / k, 5 / k])
         ctx.moveTo(a.x + (eDx / eLen) * oA, a.y + (eDy / eLen) * oA)
         ctx.lineTo(b.x - (eDx / eLen) * oB, b.y - (eDy / eLen) * oB)
-        ctx.strokeStyle = childNode ? childNode.color : state.theme.edge
-        var eAlpha = (isKeyLink ? baseEdgeAlpha * 0.28 : isSpoke ? baseEdgeAlpha * 0.8 : edge.isTree ? baseEdgeAlpha : baseEdgeAlpha * 0.62) * (1 - (edge.dim || 0) * 0.82)
+        ctx.strokeStyle = childNode ? nodeColorOf(childNode) : ('rgba(' + jv.ringRgb + ',0.55)')
+        var eAlpha = (isKeyLink ? baseEdgeAlpha * 0.28 : isSpoke ? baseEdgeAlpha * 0.78 : edge.isTree ? baseEdgeAlpha : baseEdgeAlpha * 0.62) * (1 - (edge.dim || 0) * 0.82)
         ctx.globalAlpha = Math.max(0.02, eAlpha); ctx.lineWidth = ((isKeyLink ? 0.65 : isSpoke ? 0.75 : edge.isTree ? 1.05 : 0.8) / k) * linkWidth
         ctx.stroke(); ctx.restore()
       }
@@ -5213,16 +5595,19 @@ __cockpitCapture({
           var hDx = b.x - a.x, hDy = b.y - a.y, hLen = Math.sqrt(hDx * hDx + hDy * hDy) || 1
           var hoA = Math.min(hLen * 0.4, outerOff(a)), hoB = Math.min(hLen * 0.4, outerOff(b))
           var hx1 = a.x + (hDx / hLen) * hoA, hy1 = a.y + (hDy / hLen) * hoA, hx2 = b.x - (hDx / hLen) * hoB, hy2 = b.y - (hDy / hLen) * hoB
+          var colA = nodeColorOf(a), colB = nodeColorOf(b)
           ctx.save()
           if (a.isKey && b.isKey) ctx.setLineDash([3 / k, 4.5 / k])
           ctx.beginPath(); ctx.moveTo(hx1, hy1); ctx.lineTo(hx2, hy2)
-          if (a.color === b.color) ctx.strokeStyle = a.color
-          else { var hg = ctx.createLinearGradient(hx1, hy1, hx2, hy2); hg.addColorStop(0, a.color); hg.addColorStop(1, b.color); ctx.strokeStyle = hg }
+          if (colA === colB) ctx.strokeStyle = colA
+          else { var hg = ctx.createLinearGradient(hx1, hy1, hx2, hy2); hg.addColorStop(0, colA); hg.addColorStop(1, colB); ctx.strokeStyle = hg }
           if (a.isKey && b.isKey) {
-            ctx.globalAlpha = 0.45; ctx.lineWidth = (0.95 / k) * linkWidth; ctx.stroke()
+            ctx.globalAlpha = 0.5; ctx.lineWidth = (0.95 / k) * linkWidth; ctx.stroke()
           } else {
-            ctx.globalAlpha = 0.24; ctx.lineWidth = (3.4 / k) * linkWidth; ctx.stroke()
-            ctx.globalAlpha = 0.92; ctx.lineWidth = (1.55 / k) * linkWidth; ctx.stroke()
+            ctx.globalAlpha = 0.26; ctx.lineWidth = (3.6 / k) * linkWidth; ctx.stroke()
+            ctx.globalAlpha = 0.94; ctx.lineWidth = (1.5 / k) * linkWidth; ctx.stroke()
+            ctx.fillStyle = jv.hi; ctx.globalAlpha = 0.85
+            ctx.beginPath(); ctx.arc(hx1, hy1, 1.5 / k, 0, MG_TAU); ctx.arc(hx2, hy2, 1.5 / k, 0, MG_TAU); ctx.fill()
           }
           ctx.restore()
         }
@@ -5236,9 +5621,9 @@ __cockpitCapture({
           var oFade = 1 - oit.dim * 0.84
           if (oFade < 0.02) continue
           var oHot = oit.id === activeId
-          ctx.save(); ctx.strokeStyle = oit.color; ctx.lineWidth = 1.0 / k; ctx.setLineDash([3.5 / k, 3.5 / k])
+          ctx.save(); ctx.strokeStyle = nodeColorOf(oit); ctx.lineWidth = 0.95 / k; ctx.setLineDash([3 / k, 4.2 / k])
           for (var orIdx = 0; orIdx < oit.keyOrbitRings.length; orIdx++) {
-            ctx.globalAlpha = (oHot ? 0.68 : Math.max(0.18, 0.38 - orIdx * 0.12)) * oFade
+            ctx.globalAlpha = (oHot ? 0.72 : Math.max(0.18, 0.36 - orIdx * 0.1)) * oFade
             ctx.beginPath(); ctx.arc(oit.x, oit.y, oit.keyOrbitRings[orIdx] * nodeScale, 0, MG_TAU); ctx.stroke()
           }
           ctx.restore()
@@ -5249,50 +5634,80 @@ __cockpitCapture({
         if (it.hiddenByDomain || (!showKeys && it.isKey) || !visible(it)) continue
         var fade = 1 - it.dim * 0.84
         if (fade < 0.02) continue
+        var itCol = nodeColorOf(it)
         var isSel = it.id === state.selected, isHot = it.id === state.hover || isSel
         var isNbr = !!((hoverNbrs && hoverNbrs[it.id]) || (state.focusNodes && state.focusNodes[it.id]))
         var isMother = !it.isHub && it.level === 0, isSubMother = !it.isHub && (it.level === 1 || (it.isWs && it.level < 0))
-        var rr = (isHot ? it.r * 1.28 : isNbr ? it.r * 1.12 : it.r) * nodeScale
-        var glowMul = it.isHub ? 3.8 : isMother ? 3.1 : isSubMother ? 2.6 : it.isKey ? 2.4 : 2.5
-        var glowR = rr * (isHot ? Math.max(glowMul, 3.4) : glowMul)
-        var rg = ctx.createRadialGradient(it.x, it.y, rr * 0.15, it.x, it.y, glowR)
-        rg.addColorStop(0, it.color); rg.addColorStop(0.42, it.color); rg.addColorStop(1, 'rgba(0,0,0,0)')
+        var rr = (isHot ? it.r * 1.24 : isNbr ? it.r * 1.1 : it.r) * nodeScale
+        var glowMul = it.isHub ? 4.2 : isMother ? 3.2 : isSubMother ? 2.7 : it.isKey ? 2.8 : 2.6
+        var glowR = rr * (isHot ? Math.max(glowMul, 3.6) : glowMul)
+        var rg = ctx.createRadialGradient(it.x, it.y, rr * 0.12, it.x, it.y, glowR)
+        rg.addColorStop(0, itCol); rg.addColorStop(0.38, itCol); rg.addColorStop(1, 'rgba(0,0,0,0)')
         ctx.fillStyle = rg
-        ctx.globalAlpha = (isHot ? 0.52 : it.isHub ? 0.42 : isMother ? 0.34 : isSubMother ? 0.26 : it.isKey ? 0.2 : 0.24) * fade
+        ctx.globalAlpha = (isHot ? 0.56 : it.isHub ? 0.46 : isMother ? 0.34 : isSubMother ? 0.26 : it.isKey ? 0.28 : 0.24) * fade
         ctx.beginPath(); ctx.arc(it.x, it.y, glowR, 0, MG_TAU); ctx.fill()
         if (it.isKey) {
-          ctx.globalAlpha = fade; ctx.fillStyle = it.color
+          ctx.globalAlpha = fade; ctx.fillStyle = itCol
           ctx.beginPath(); ctx.arc(it.x, it.y, rr, 0, MG_TAU); ctx.fill()
-          ctx.fillStyle = '#ffffff'; ctx.globalAlpha = (isHot ? 0.92 : 0.52) * fade
-          ctx.beginPath(); ctx.arc(it.x, it.y, Math.max(0.6, rr * 0.36), 0, MG_TAU); ctx.fill()
+          ctx.fillStyle = '#ffffff'; ctx.globalAlpha = (isHot ? 0.96 : 0.7) * fade
+          ctx.beginPath(); ctx.arc(it.x, it.y, Math.max(0.75, rr * 0.42), 0, MG_TAU); ctx.fill()
           if (isHot || isNbr) {
-            ctx.strokeStyle = isHot ? '#ffffff' : it.color; ctx.lineWidth = (isHot ? 1.2 : 0.85) / k; ctx.globalAlpha = (isHot ? 0.9 : 0.68) * fade
-            ctx.beginPath(); ctx.arc(it.x, it.y, rr + 2.0 / k, 0, MG_TAU); ctx.stroke()
+            ctx.strokeStyle = isHot ? jv.hi : itCol; ctx.lineWidth = (isHot ? 1.2 : 0.85) / k; ctx.globalAlpha = (isHot ? 0.95 : 0.7) * fade
+            ctx.beginPath(); ctx.arc(it.x, it.y, rr + 2.4 / k, 0, MG_TAU); ctx.stroke()
           }
         } else {
-          ctx.globalAlpha = fade; ctx.fillStyle = it.color; ctx.beginPath(); ctx.arc(it.x, it.y, rr, 0, MG_TAU); ctx.fill()
+          // 贾维斯全息能量核：暗透玻璃底 + 亮色能量边环 + 中心星核
+          ctx.globalAlpha = fade * 0.88
+          ctx.fillStyle = state.theme.dark ? 'rgba(5,16,30,0.88)' : 'rgba(248,252,255,0.92)'
+          ctx.beginPath(); ctx.arc(it.x, it.y, rr, 0, MG_TAU); ctx.fill()
+          var innerG = ctx.createRadialGradient(it.x, it.y, 0, it.x, it.y, rr)
+          innerG.addColorStop(0, isHot ? '#ffffff' : jv.hi)
+          innerG.addColorStop(0.35, itCol)
+          innerG.addColorStop(1, 'rgba(0,0,0,0)')
+          ctx.globalAlpha = (it.isHub ? 0.72 : isHot ? 0.62 : 0.44) * fade
+          ctx.fillStyle = innerG
+          ctx.beginPath(); ctx.arc(it.x, it.y, rr, 0, MG_TAU); ctx.fill()
+          ctx.globalAlpha = (isHot ? 1 : 0.92) * fade
+          ctx.strokeStyle = isHot ? jv.hi : itCol
+          ctx.lineWidth = (it.isHub ? 1.8 : isMother ? 1.5 : 1.2) / k
+          ctx.beginPath(); ctx.arc(it.x, it.y, rr, 0, MG_TAU); ctx.stroke()
+          ctx.fillStyle = '#ffffff'; ctx.globalAlpha = (it.isHub ? 0.94 : isMother ? 0.84 : 0.68) * fade
+          ctx.beginPath(); ctx.arc(it.x, it.y, Math.max(1.2, rr * (it.isHub ? 0.28 : 0.24)), 0, MG_TAU); ctx.fill()
           if (it.isHub) {
-            ctx.fillStyle = '#ffffff'; ctx.globalAlpha = 0.9 * fade; ctx.beginPath(); ctx.arc(it.x, it.y, rr * 0.42, 0, MG_TAU); ctx.fill()
-            ctx.strokeStyle = it.color; ctx.lineWidth = 1.4 / k; ctx.globalAlpha = 0.72 * fade; ctx.beginPath(); ctx.arc(it.x, it.y, rr + 3.5 / k, 0, MG_TAU); ctx.stroke()
-            ctx.save(); ctx.strokeStyle = isHot ? '#ffffff' : it.color; ctx.lineWidth = 1.3 / k; ctx.globalAlpha = (isHot ? 0.9 : 0.6) * fade
-            ctx.setLineDash([6 / k, 4 / k]); ctx.beginPath(); ctx.arc(it.x, it.y, rr + 7.5 / k, 0, MG_TAU); ctx.stroke(); ctx.setLineDash([])
+            ctx.strokeStyle = jv.hi; ctx.lineWidth = 1.2 / k; ctx.globalAlpha = 0.78 * fade; ctx.beginPath(); ctx.arc(it.x, it.y, rr + 3.8 / k, 0, MG_TAU); ctx.stroke()
+            ctx.save(); ctx.strokeStyle = isHot ? '#ffffff' : itCol; ctx.lineWidth = 1.35 / k; ctx.globalAlpha = (isHot ? 0.95 : 0.68) * fade
+            ctx.setLineDash([7 / k, 4.5 / k]); ctx.beginPath(); ctx.arc(it.x, it.y, rr + 8.2 / k, 0, MG_TAU); ctx.stroke(); ctx.setLineDash([])
+            ctx.strokeStyle = jv.hi; ctx.lineWidth = 1.15 / k; ctx.globalAlpha = 0.82 * fade
             ctx.beginPath()
-            for (var ti3 = 0; ti3 < 4; ti3++) { var ta = (ti3 * Math.PI) / 2; ctx.moveTo(it.x + Math.cos(ta) * (rr + 5 / k), it.y + Math.sin(ta) * (rr + 5 / k)); ctx.lineTo(it.x + Math.cos(ta) * (rr + 10.5 / k), it.y + Math.sin(ta) * (rr + 10.5 / k)) }
+            for (var ti3 = 0; ti3 < 4; ti3++) { var ta = (ti3 * Math.PI) / 2; ctx.moveTo(it.x + Math.cos(ta) * (rr + 5.2 / k), it.y + Math.sin(ta) * (rr + 5.2 / k)); ctx.lineTo(it.x + Math.cos(ta) * (rr + 11.5 / k), it.y + Math.sin(ta) * (rr + 11.5 / k)) }
             ctx.stroke(); ctx.restore()
           } else if (isMother) {
-            ctx.fillStyle = '#ffffff'; ctx.globalAlpha = 0.78 * fade; ctx.beginPath(); ctx.arc(it.x, it.y, Math.max(1.5, rr * 0.36), 0, MG_TAU); ctx.fill()
-            ctx.strokeStyle = isHot ? '#ffffff' : it.color; ctx.lineWidth = 1.35 / k; ctx.globalAlpha = (isHot ? 0.92 : 0.75) * fade; ctx.beginPath(); ctx.arc(it.x, it.y, rr + 3.2 / k, 0, MG_TAU); ctx.stroke()
+            ctx.save(); ctx.strokeStyle = isHot ? jv.hi : itCol; ctx.lineWidth = 1.15 / k; ctx.globalAlpha = (isHot ? 0.94 : 0.68) * fade
+            ctx.setLineDash([5.5 / k, 3.5 / k]); ctx.beginPath(); ctx.arc(it.x, it.y, rr + 3.8 / k, 0, MG_TAU); ctx.stroke(); ctx.restore()
           } else if (isSubMother) {
-            ctx.fillStyle = '#ffffff'; ctx.globalAlpha = 0.52 * fade; ctx.beginPath(); ctx.arc(it.x, it.y, Math.max(1.2, rr * 0.26), 0, MG_TAU); ctx.fill()
-            ctx.save(); ctx.strokeStyle = isHot ? '#ffffff' : it.color; ctx.lineWidth = 1.05 / k; ctx.globalAlpha = (isHot ? 0.88 : 0.62) * fade
-            ctx.setLineDash([2.6 / k, 2.6 / k]); ctx.beginPath(); ctx.arc(it.x, it.y, rr + 2.4 / k, 0, MG_TAU); ctx.stroke(); ctx.restore()
-          } else {
-            ctx.fillStyle = state.theme.bg; ctx.globalAlpha = 0.55 * fade; ctx.beginPath(); ctx.arc(it.x, it.y, rr * 0.68, 0, MG_TAU); ctx.fill()
-            ctx.fillStyle = isHot ? '#ffffff' : it.color; ctx.globalAlpha = 0.92 * fade; ctx.beginPath(); ctx.arc(it.x, it.y, Math.max(1.4, rr * 0.38), 0, MG_TAU); ctx.fill()
-            if (isHot || isNbr) { ctx.strokeStyle = isHot ? '#ffffff' : it.color; ctx.lineWidth = (isHot ? 1.4 : 1.0) / k; ctx.globalAlpha = (isHot ? 0.9 : 0.7) * fade; ctx.beginPath(); ctx.arc(it.x, it.y, rr + 2.2 / k, 0, MG_TAU); ctx.stroke() }
+            ctx.save(); ctx.strokeStyle = isHot ? jv.hi : itCol; ctx.lineWidth = 1.0 / k; ctx.globalAlpha = (isHot ? 0.9 : 0.56) * fade
+            ctx.setLineDash([3 / k, 3 / k]); ctx.beginPath(); ctx.arc(it.x, it.y, rr + 2.8 / k, 0, MG_TAU); ctx.stroke(); ctx.restore()
+          } else if (isHot || isNbr) {
+            ctx.strokeStyle = isHot ? jv.hi : itCol; ctx.lineWidth = (isHot ? 1.3 : 0.95) / k; ctx.globalAlpha = (isHot ? 0.92 : 0.7) * fade
+            ctx.beginPath(); ctx.arc(it.x, it.y, rr + 2.5 / k, 0, MG_TAU); ctx.stroke()
           }
         }
-        if (isSel) { ctx.save(); ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.4 / k; ctx.globalAlpha = 0.88; ctx.beginPath(); ctx.arc(it.x, it.y, rr + (it.isHub ? 12.5 : 6.2) / k, 0, MG_TAU); ctx.stroke(); ctx.restore() }
+        // 贾维斯四角战术瞄准框（悬停或选中时浮现）
+        if (isHot || isSel) {
+          var brR = rr + (it.isHub ? 13.5 : it.isKey ? 6.2 : 8.2) / k
+          var brL = Math.max(4 / k, brR * 0.34)
+          ctx.save()
+          ctx.strokeStyle = isSel ? '#ffffff' : jv.hi
+          ctx.lineWidth = (isSel ? 1.55 : 1.2) / k
+          ctx.globalAlpha = isSel ? 0.96 : 0.8
+          ctx.beginPath()
+          ctx.moveTo(it.x - brR, it.y - brR + brL); ctx.lineTo(it.x - brR, it.y - brR); ctx.lineTo(it.x - brR + brL, it.y - brR)
+          ctx.moveTo(it.x + brR - brL, it.y - brR); ctx.lineTo(it.x + brR, it.y - brR); ctx.lineTo(it.x + brR, it.y - brR + brL)
+          ctx.moveTo(it.x - brR, it.y + brR - brL); ctx.lineTo(it.x - brR, it.y + brR); ctx.lineTo(it.x - brR + brL, it.y + brR)
+          ctx.moveTo(it.x + brR - brL, it.y + brR); ctx.lineTo(it.x + brR, it.y + brR); ctx.lineTo(it.x + brR, it.y + brR - brL)
+          ctx.stroke()
+          ctx.restore()
+        }
       }
       if (k > 0.25) {
         var fs = 11 / k, labelOrder = []
@@ -5304,15 +5719,17 @@ __cockpitCapture({
           labelOrder.push({ it: it, minZoom: minZoom, isPrimary: isPrimary, prio: (it.isHub ? 1000 : it.isWs ? 500 : 0) + it.deg * 10 + it.r })
         }
         labelOrder.sort(function (u, v) { return v.prio - u.prio })
-        var placed = [], padBox = 4 / k
+        var placed = [], padBox = 5 / k
         for (i = 0; i < labelOrder.length; i++) {
           var ent = labelOrder[i]; it = ent.it
           var la = Math.min(1, (k - ent.minZoom) * 2.4) * (1 - it.dim * 0.88) * textOpacity
           if (la < 0.06) continue
           var text = it.title.length > 16 ? it.title.slice(0, 15) + '…' : it.title
-          ctx.font = (ent.isPrimary ? '600 ' : '') + fs.toFixed(2) + 'px -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif'
-          var tw = ctx.measureText(text).width, txPos = it.x, tyPos = it.y + it.r * nodeScale + 4 / k
-          var box = { x1: txPos - tw / 2 - padBox, y1: tyPos - padBox * 0.5, x2: txPos + tw / 2 + padBox, y2: tyPos + fs + padBox * 0.5 }
+          var labelFs = ent.isPrimary ? fs * 1.04 : fs * 0.94
+          ctx.font = (ent.isPrimary ? '600 ' : '') + labelFs.toFixed(2) + 'px "JetBrains Mono","Cascadia Mono","PingFang SC","Microsoft YaHei",monospace'
+          var tw = ctx.measureText(text).width + (ent.isPrimary ? labelFs * 1.7 : 0), txPos = it.x, tyPos = it.y + it.r * nodeScale + (ent.isPrimary ? 5.5 : 4.2) / k
+          var boxH = ent.isPrimary ? labelFs * 1.56 : labelFs
+          var box = { x1: txPos - tw / 2 - padBox, y1: tyPos - padBox * 0.4, x2: txPos + tw / 2 + padBox, y2: tyPos + boxH + padBox * 0.4 }
           var ov = false
           for (var bi2 = 0; bi2 < placed.length; bi2++) {
             var pb = placed[bi2]
@@ -5320,17 +5737,20 @@ __cockpitCapture({
           }
           if (ov) continue
           placed.push(box)
-          ctx.textAlign = 'center'; ctx.textBaseline = 'top'; ctx.globalAlpha = la; ctx.lineWidth = 3.2 / k; ctx.lineJoin = 'round'
-          ctx.strokeStyle = state.theme.halo; ctx.strokeText(text, txPos, tyPos); ctx.fillStyle = state.theme.text; ctx.fillText(text, txPos, tyPos)
+          if (ent.isPrimary) {
+            drawMgPill(txPos, tyPos, text, nodeColorOf(it), la, labelFs, false, true)
+          } else {
+            ctx.textAlign = 'center'; ctx.textBaseline = 'top'; ctx.globalAlpha = la; ctx.lineWidth = 3.0 / k; ctx.lineJoin = 'round'
+            ctx.strokeStyle = state.theme.halo; ctx.strokeText(text, txPos, tyPos); ctx.fillStyle = state.theme.dark ? jv.text : state.theme.text; ctx.fillText(text, txPos, tyPos)
+          }
         }
       }
       if (activeId && state.items[state.index[activeId]]) {
         var hv = state.items[state.index[activeId]]
         if (showKeys || !hv.isKey) {
-          var hfs = 12 / k; ctx.font = '600 ' + hfs.toFixed(2) + 'px -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif'
-          ctx.textAlign = 'center'; ctx.textBaseline = 'bottom'; ctx.globalAlpha = 1
-          var hy = hv.y - hv.r * nodeScale - 6 / k; ctx.lineWidth = 3.4 / k
-          ctx.strokeStyle = state.theme.halo; ctx.strokeText(hv.title, hv.x, hy); ctx.fillStyle = state.theme.text; ctx.fillText(hv.title, hv.x, hy)
+          var hfs = 12 / k
+          var hy = hv.y - hv.r * nodeScale - (hv.isHub ? 16 : 11) / k
+          drawMgPill(hv.x, hy, hv.title, nodeColorOf(hv), 1, hfs, true, true)
         }
       }
       ctx.restore()
@@ -5361,6 +5781,1597 @@ __cockpitCapture({
       if (state.raf || !state.w || !state.h) return
       state.raf = requestAnimationFrame(function () { mgLoop(state) })
     }
+    /* ── 3D 神经晶格光核球体 + 功能化 3D 数据轨道（工作区 / 上下文记忆 / 活跃工具） ──
+     * Pure native HTML5 Canvas 2D vector + radial-gradient rendering at native DPR (up to 3x),
+     * calm zen idle drift vs. dynamic breathing shockwaves when running, interactive orbit nodes. */
+    function JarvisCoreCanvas(props) {
+      var canvasRef = useRef(null)
+      var phaseRef = useRef(props.phase || 'idle')
+      var skinRef = useRef(props.skin || 'stark')
+      var transparentBgRef = useRef(!!props.transparentBg)
+      var prefsRef = useRef(props.prefs || {})
+      var resetTickRef = useRef(Number(props.resetCamTick) || 0)
+      var orbitDataRef = useRef(props.orbitData || { workspaces: [], memories: [], tools: [] })
+      var onPickRef = useRef(props.onPickSession || null)
+      var onPickWsRef = useRef(props.onPickWorkspace || null)
+      var onContextHitRef = useRef(props.onContextHit || null)
+      phaseRef.current = props.phase || 'idle'
+      skinRef.current = props.skin || 'stark'
+      transparentBgRef.current = !!props.transparentBg
+      prefsRef.current = props.prefs || {}
+      resetTickRef.current = Number(props.resetCamTick) || 0
+      orbitDataRef.current = props.orbitData || { workspaces: [], memories: [], tools: [] }
+      onPickRef.current = props.onPickSession || null
+      onPickWsRef.current = props.onPickWorkspace || null
+      onContextHitRef.current = props.onContextHit || null
+      useEffect(function () {
+        var canvas = canvasRef.current
+        if (!canvas || typeof window === 'undefined') return
+        var ctx = canvas.getContext('2d')
+        if (!ctx) return
+        var rafId = 0
+        var last = performance.now()
+        var TAU = Math.PI * 2
+        var T = 0
+        // 独立累计相位积分器（严禁把总时长 T 直接乘 smoothEnergy，彻底杜绝会话启动时的瞬时高频抖动/飞射）
+        var vertPhase = 0, memFlowPhase = 0, wsWavePhase = 0, fanPhase = 0
+        var FONT = '"JetBrains Mono","Cascadia Mono","PingFang SC","Microsoft YaHei",monospace'
+        var hitZones = []
+        var hoveredKey = ''
+
+        // 配色完全以用户选择的中枢主题为核心（含记忆节点 mem 与运行光效 active，统一平滑融色）
+        var palettes = {
+          stark:     { core0: '255,255,255', core1: '218,236,252', core2: '92,162,232',  hi: '238,246,255', lo: '88,186,255',  line: '164,212,252', ring: '104,196,252', active: '56,189,248',  mem: '125,211,252', speed: 0.15 },
+          apex:      { core0: '255,244,255', core1: '244,146,232', core2: '156,74,232',  hi: '252,188,244', lo: '186,108,255', line: '232,148,252', ring: '236,118,224', active: '244,114,182', mem: '216,132,252', speed: 0.17 },
+          gold:      { core0: '255,250,235', core1: '255,204,96',  core2: '218,128,24',  hi: '255,234,172', lo: '245,158,11',  line: '252,210,126', ring: '255,196,84',  active: '251,191,36',  mem: '253,224,71',  speed: 0.16 },
+          crimson:   { core0: '255,238,238', core1: '255,92,92',   core2: '188,24,30',   hi: '255,146,146', lo: '244,56,64',   line: '248,92,96',   ring: '252,108,108', active: '248,113,113', mem: '252,165,165', speed: 0.18 },
+          error:     { core0: '255,232,232', core1: '255,78,78',   core2: '180,18,24',   hi: '255,126,126', lo: '239,44,54',   line: '245,74,78',   ring: '248,88,88',   active: '239,68,68',   mem: '248,113,113', speed: 0.28 }
+        }
+
+        // 预缓存 64×64 光晕 Sprite（按 RGB 复用，消除每帧 150+ 次 createRadialGradient 分配，CPU 占用直接减半）
+        var glowCache = Object.create(null)
+        function getGlowSprite(rgb) {
+          var key = String(rgb || '255,255,255')
+          if (glowCache[key]) return glowCache[key]
+          var sc = document.createElement('canvas')
+          sc.width = 64; sc.height = 64
+          var gctx = sc.getContext('2d')
+          if (gctx) {
+            var g = gctx.createRadialGradient(32, 32, 0, 32, 32, 32)
+            g.addColorStop(0, 'rgba(' + key + ',1)')
+            g.addColorStop(0.42, 'rgba(' + key + ',0.32)')
+            g.addColorStop(1, 'rgba(' + key + ',0)')
+            gctx.fillStyle = g
+            gctx.fillRect(0, 0, 64, 64)
+          }
+          glowCache[key] = sc
+          return sc
+        }
+        function drawGlowDot(x, y, rad, rgb, alpha) {
+          if (alpha <= 0.01 || rad <= 0.5) return
+          var prevA = ctx.globalAlpha
+          ctx.globalAlpha = clamp(alpha, 0, 1)
+          ctx.drawImage(getGlowSprite(rgb), x - rad, y - rad, rad * 2, rad * 2)
+          ctx.globalAlpha = prevA
+        }
+
+        function rnd() { return Math.random() }
+        function rr(a, b) { return a + rnd() * (b - a) }
+        function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)) }
+
+        // 1. 118 个斐波那契球面顶点（带独立微闪相位与有机呼吸幅度）
+        var N = 118
+        var golden = Math.PI * (3 - Math.sqrt(5))
+        var verts = []
+        for (var i = 0; i < N; i++) {
+          var y0 = 1 - (i / (N - 1)) * 2
+          var r0 = Math.sqrt(Math.max(0, 1 - y0 * y0))
+          var th = golden * i
+          var jx = Math.cos(th) * r0 + rr(-0.072, 0.072)
+          var jy = y0 + rr(-0.072, 0.072)
+          var jz = Math.sin(th) * r0 + rr(-0.072, 0.072)
+          var jl = Math.hypot(jx, jy, jz) || 1
+          verts.push({
+            ux: jx / jl, uy: jy / jl, uz: jz / jl,
+            ph1: rnd() * TAU, ph2: rnd() * TAU, twPh: rnd() * TAU,
+            f1: rr(0.55, 1.3), f2: rr(1.0, 2.0), twSp: rr(0.9, 2.2),
+            amp: rr(0.05, 0.125),
+            bright: rnd() < 0.24 ? rr(0.85, 1.0) : rr(0.45, 0.8),
+            size: rnd() < 0.2 ? rr(1.7, 2.5) : rr(0.95, 1.65)
+          })
+        }
+
+        // 2. 预计算 3D 最近邻晶格连边 & 神经脉冲流
+        var edgeMap = {}, edges = [], adj = []
+        for (var a = 0; a < N; a++) adj.push([])
+        for (var a2 = 0; a2 < N; a2++) {
+          var va = verts[a2], dists = []
+          for (var b = 0; b < N; b++) {
+            if (b === a2) continue
+            var vb = verts[b]
+            var d = Math.hypot(va.ux - vb.ux, va.uy - vb.uy, va.uz - vb.uz)
+            if (d < 0.56) dists.push({ b: b, d: d })
+          }
+          dists.sort(function (u, v) { return u.d - v.d })
+          var kMax = Math.min(5, dists.length)
+          for (var k = 0; k < kMax; k++) {
+            var nb = dists[k].b
+            var lo = a2 < nb ? a2 : nb, hi = a2 < nb ? nb : a2
+            var key = lo + '_' + hi
+            if (!edgeMap[key]) {
+              edgeMap[key] = 1
+              edges.push([lo, hi, dists[k].d])
+              adj[lo].push(hi); adj[hi].push(lo)
+            }
+          }
+        }
+        var tris = [], triSeen = {}
+        for (var eIdx = 0; eIdx < edges.length; eIdx++) {
+          var u = edges[eIdx][0], v = edges[eIdx][1], au = adj[u]
+          for (var ai = 0; ai < au.length; ai++) {
+            var w = au[ai]
+            if (w <= v) continue
+            if (adj[v].indexOf(w) >= 0) {
+              var tk = u + '_' + v + '_' + w
+              if (!triSeen[tk]) { triSeen[tk] = 1; tris.push([u, v, w]) }
+            }
+          }
+        }
+        // 4. 外围频谱刻度条 + 外部轨道光束
+        var TICKS = 144, tickSeeds = []
+        for (var ti = 0; ti < TICKS; ti++) {
+          var ang = (ti / TICKS) * TAU
+          var cluster = Math.pow(Math.max(0, Math.sin(ang * 3 + 0.4) * Math.cos(ang * 2 - 0.8)), 2)
+          var isSpike = rnd() < (0.14 + cluster * 0.22)
+          tickSeeds.push({
+            ang: ang, spike: isSpike,
+            base: isSpike ? rr(0.032, 0.105) : (ti % 4 === 0 ? rr(0.01, 0.024) : 0),
+            inward: rnd() < 0.35, ph: rnd() * TAU, sp: rr(0.9, 2.6),
+            thick: isSpike && rnd() < 0.22
+          })
+        }
+        // ── HALOFLUX 源码级外部轨道数据结构（makeProfile 楔形光束簇 + bounce 波浪层 + 飞星射线 + 矢量微数据条）──
+        function gauss() { return (rnd() + rnd() + rnd()) / 1.5 - 1 }
+        function hash(x) { var s = Math.sin(x * 12.9898) * 43758.5453; return s - Math.floor(s) }
+        function makeProfile(n) {
+          var prof = [], v = rr(0.45, 1), run = 0
+          for (var k = 0; k < n; k++) {
+            if (run-- <= 0) { v = clamp(v + gauss() * 0.4, 0.22, 1); run = 2 + (rnd() * 4 | 0) }
+            prof.push(clamp(v + gauss() * 0.08, 0.18, 1))
+          }
+          return prof
+        }
+        function makeWedgeLayer(count, nMin, nMax, rotK, lumK, lenK, lw, solidK, dyn) {
+          var ws = []
+          for (var j = 0; j < count; j++) {
+            var n = nMin + (rnd() * (nMax - nMin) | 0)
+            var prof = makeProfile(n), pf = [], pp = [], ds = []
+            for (var k = 0; k < n; k++) { pf.push(rr(1.0, 3.6)); pp.push(rnd() * TAU); ds.push(rnd()) }
+            ws.push({
+              a0: rnd() * TAU, step: rr(0.011, 0.019), n: n,
+              base: rr(0.35, 0.98), len: rr(0.18, 0.55), kick: 0,
+              ph: rnd() * TAU, f1: rr(0.32, 0.85), lum: rnd() < 0.36 ? rr(0.75, 1) : rr(0.24, 0.58),
+              tint: rnd() < 0.35 ? 1 : rnd() < 0.58 ? 2 : 0,
+              prof: prof, pf: pf, pp: pp, ds: ds, dsp: rr(0.7, 1.7), flow: 0
+            })
+          }
+          return { rotK: rotK, lumK: lumK, lenK: lenK, lw: lw, solidK: solidK, dyn: dyn, wedges: ws, off: rnd() * TAU }
+        }
+        var EDGE_A = [0.28, 0.62, 1]
+        var wedgeLayers = [
+          makeWedgeLayer(9, 6, 13, 0.48, 0.34, 1.24, 0.65, 0.86, 'soft'),   // far 远层柔束
+          makeWedgeLayer(8, 5, 11, 0.80, 0.62, 1.05, 0.85, 0.66, 'soft'),   // mid 中层光束
+          makeWedgeLayer(7, 5, 10, 1.00, 0.96, 1.00, 1.05, 0.48, 'soft'),   // main 主束（带流动虚线 + 闪烁端粒）
+          makeWedgeLayer(6, 5, 10, 1.00, 0.88, 0.94, 0.95, 0.50, 'bounce')  // bounce 回弹波浪层（快弹慢回）
+        ]
+        // 环外飞星射线（flyers，静止稀疏柔和，运行时节拍爆发）
+        var flyers = []
+        function newFlyer(init, burst, baseA) {
+          return {
+            a: burst ? (baseA + gauss() * 0.045) : rnd() * TAU,
+            r: init ? rr(1.50, 2.08) : rr(1.50, 1.56),
+            len: burst ? rr(0.14, 0.34) : rr(0.06, 0.22),
+            sp: burst ? rr(0.85, 1.55) : rr(0.26, 0.62),
+            tint: rnd() < 0.3 ? 1 : 0,
+            burst: !!burst
+          }
+        }
+        for (var fi = 0; fi < 22; fi++) flyers.push(newFlyer(true, false, 0))
+        // 环带夹层矢量微数据片段（纯矢量 3x DPR 极清，替代发虚离屏贴图）
+        var ringGlyphs = []
+        for (var gi = 0; gi < 32; gi++) {
+          ringGlyphs.push({
+            a: (gi / 32) * TAU,
+            kind: gi % 3, // 0=双条码 1=脉冲点阵 2=阶梯刻度
+            bars: [rr(0.25, 0.95), rr(0.3, 0.95), rr(0.2, 0.9)],
+            flash: 0
+          })
+        }
+        // 记忆输送粒子种子（会话运行时，由发亮记忆节点向中枢球心持续输送光点流）
+        var memStreamSeeds = []
+        for (var mi = 0; mi < 36; mi++) {
+          memStreamSeeds.push({
+            ph: (mi % 6) / 6 + rr(0, 0.12),
+            sp: rr(0.42, 0.78),
+            off: rr(-1, 1),
+            sz: rr(1.05, 2.05)
+          })
+        }
+
+        var PATTERN = [0.65, 0.4, 0.55, 0.5, 0.78, 0.36, 0.5, 0.9]
+        var beatT = 0.3, beatI = 0, sinceBeat = 4, env = 0
+        var ringRot = 0, ringFrom = 0, ringTo = 0, ringT = 1, ringDur = 0.44, ringHold = 0
+        function triggerRingMove() {
+          ringFrom = ringRot
+          ringTo = ringRot + (rnd() < 0.35 ? -1 : 1) * rr(0.18, 0.48)
+          ringT = 0; ringDur = rr(0.32, 0.6); ringHold = rr(0.24, 0.75)
+        }
+        function project3D(x, y, z, rx, ry, rz, rad, fovVal, cxV, cyV) {
+          var cy1 = y * Math.cos(rx) - z * Math.sin(rx)
+          var cz1 = y * Math.sin(rx) + z * Math.cos(rx)
+          var cx2 = x * Math.cos(ry) + cz1 * Math.sin(ry)
+          var cz2 = -x * Math.sin(ry) + cz1 * Math.cos(ry)
+          var fx = cx2 * Math.cos(rz) - cy1 * Math.sin(rz)
+          var fy = cx2 * Math.sin(rz) + cy1 * Math.cos(rz)
+          var p = fovVal / Math.max(0.65, fovVal + cz2)
+          return { x: cxV + fx * rad * p, y: cyV + fy * rad * p, z: cz2, p: p }
+        }
+        // 3D 弧段填充/描边工具：将每个工具/工作区渲染为轨道上的一段弧形乐谱区域（非圆点）
+        function drawArcBand3D(rIn, rOut, a0, a1, steps, rx, ry, rz, rad, fovVal, cxV, cyV, fillStyle, strokeStyle, lw) {
+          var nS = Math.max(3, steps || 6)
+          ctx.beginPath()
+          for (var i = 0; i <= nS; i++) {
+            var a = a0 + (a1 - a0) * (i / nS)
+            var p = project3D(Math.cos(a) * rOut, 0, Math.sin(a) * rOut, rx, ry, rz, rad, fovVal, cxV, cyV)
+            if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y)
+          }
+          for (var j = nS; j >= 0; j--) {
+            var aB = a0 + (a1 - a0) * (j / nS)
+            var pB = project3D(Math.cos(aB) * rIn, 0, Math.sin(aB) * rIn, rx, ry, rz, rad, fovVal, cxV, cyV)
+            ctx.lineTo(pB.x, pB.y)
+          }
+          ctx.closePath()
+          if (fillStyle) { ctx.fillStyle = fillStyle; ctx.fill() }
+          if (strokeStyle) { ctx.strokeStyle = strokeStyle; ctx.lineWidth = lw || 0.8; ctx.stroke() }
+        }
+        function drawArcStroke3D(rMid, a0, a1, steps, rx, ry, rz, rad, fovVal, cxV, cyV, strokeStyle, lw) {
+          var nS = Math.max(2, steps || 5)
+          ctx.beginPath()
+          for (var i = 0; i <= nS; i++) {
+            var a = a0 + (a1 - a0) * (i / nS)
+            var p = project3D(Math.cos(a) * rMid, 0, Math.sin(a) * rMid, rx, ry, rz, rad, fovVal, cxV, cyV)
+            if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y)
+          }
+          ctx.strokeStyle = strokeStyle; ctx.lineWidth = lw || 1.0; ctx.stroke()
+        }
+        function drawOrbitRing3D(radRatio, segs, rx, ry, rz, rad, fovVal, cxV, cyV, offA, segFn) {
+          for (var si = 0; si < segs; si++) {
+            var a0 = (si / segs) * TAU + offA, a1 = ((si + 1) / segs) * TAU + offA
+            var p0 = project3D(Math.cos(a0) * radRatio, 0, Math.sin(a0) * radRatio, rx, ry, rz, rad, fovVal, cxV, cyV)
+            var p1 = project3D(Math.cos(a1) * radRatio, 0, Math.sin(a1) * radRatio, rx, ry, rz, rad, fovVal, cxV, cyV)
+            segFn(si, p0, p1, (p0.z + p1.z) * 0.5)
+          }
+        }
+
+        // 5. 球心浮游星尘 & 中枢球 3D 自由旋转矩阵（支持左键上下左右任意方向旋转 + 惯性滑行，无万向节锁）
+        var innerDust = []
+        for (var di = 0; di < 22; di++) {
+          var dt0 = rnd() * TAU, dp0 = Math.acos(rr(-0.9, 0.9)), dr0 = rr(0.22, 0.50)
+          innerDust.push({ x: Math.sin(dp0) * Math.cos(dt0) * dr0, y: Math.cos(dp0) * dr0, z: Math.sin(dp0) * Math.sin(dt0) * dr0, s: rr(0.9, 1.8), ph: rnd() * TAU })
+        }
+        function matMul(a, b) {
+          return [
+            a[0] * b[0] + a[1] * b[3] + a[2] * b[6], a[0] * b[1] + a[1] * b[4] + a[2] * b[7], a[0] * b[2] + a[1] * b[5] + a[2] * b[8],
+            a[3] * b[0] + a[4] * b[3] + a[5] * b[6], a[3] * b[1] + a[4] * b[4] + a[5] * b[7], a[3] * b[2] + a[4] * b[5] + a[5] * b[8],
+            a[6] * b[0] + a[7] * b[3] + a[8] * b[6], a[6] * b[1] + a[7] * b[4] + a[8] * b[7], a[6] * b[2] + a[7] * b[5] + a[8] * b[8]
+          ]
+        }
+        function matRotX(a) {
+          var c = Math.cos(a), s = Math.sin(a)
+          return [1, 0, 0, 0, c, -s, 0, s, c]
+        }
+        function matRotY(a) {
+          var c = Math.cos(a), s = Math.sin(a)
+          return [c, 0, s, 0, 1, 0, -s, 0, c]
+        }
+        function matRotAxis(ax, ay, az, angle) {
+          var len = Math.hypot(ax, ay, az)
+          if (len < 1e-6 || Math.abs(angle) < 1e-6) return [1, 0, 0, 0, 1, 0, 0, 0, 1]
+          var x = ax / len, y = ay / len, z = az / len
+          var c = Math.cos(angle), s = Math.sin(angle), t = 1 - c
+          return [
+            t * x * x + c, t * x * y - s * z, t * x * z + s * y,
+            t * x * y + s * z, t * y * y + c, t * y * z - s * x,
+            t * x * z - s * y, t * y * z + s * x, t * z * z + c
+          ]
+        }
+        function matTranspose(m) {
+          return [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]]
+        }
+        function matOrthonormalize(m) {
+          var x0 = m[0], x1 = m[1], x2 = m[2]
+          var xl = Math.hypot(x0, x1, x2) || 1
+          x0 /= xl; x1 /= xl; x2 /= xl
+          var d01 = m[3] * x0 + m[4] * x1 + m[5] * x2
+          var y0 = m[3] - d01 * x0, y1 = m[4] - d01 * x1, y2 = m[5] - d01 * x2
+          var yl = Math.hypot(y0, y1, y2) || 1
+          y0 /= yl; y1 /= yl; y2 /= yl
+          var z0 = x1 * y2 - x2 * y1, z1 = x2 * y0 - x0 * y2, z2 = x0 * y1 - x1 * y0
+          return [x0, x1, x2, y0, y1, y2, z0, z1, z2]
+        }
+        var coreMat = matRotX(0.16)
+        var coreVelX = 0, coreVelY = 0
+        var lastHandledResetTick = resetTickRef.current
+        var coreManualHold = 0, wsManualHold = 0, toolManualHold = 0
+        var prevActiveMemSig = '', prevActiveWsSig = '', prevActiveToolSig = ''
+        var toolRot = 0, skillRot = 0, innerRingRot = 0, tickRot = 0
+        // 可自由调节并持久化的 3D 视野状态（左键拖拽平移位置 / 滚轮缩放 / 右键或 Shift+拖拽调 3D 倾角 / 双击复位）
+        var CAM_LS_KEY = 'dtb-jarvis-cam.v1'
+        var savedCam = (function () {
+          try {
+            var raw = JSON.parse(localStorage.getItem(CAM_LS_KEY) || 'null')
+            if (raw && typeof raw === 'object') {
+              return {
+                ox: clamp(Number(raw.ox) || 0, -0.45, 0.45),
+                oy: clamp(Number(raw.oy) || 0, -0.42, 0.42),
+                zoom: clamp(Number(raw.zoom) || 1, 0.55, 1.85),
+                tiltX: clamp(Number(raw.tiltX) || 0, -0.95, 0.95),
+                tiltY: Number(raw.tiltY) || 0
+              }
+            }
+          } catch (e) { /* 忽略 */ }
+          return { ox: 0, oy: 0, zoom: 1, tiltX: 0, tiltY: 0 }
+        })()
+        var camTgt = { ox: savedCam.ox, oy: savedCam.oy, zoom: savedCam.zoom, tiltX: savedCam.tiltX, tiltY: savedCam.tiltY }
+        var camCur = { ox: savedCam.ox, oy: savedCam.oy, zoom: savedCam.zoom, tiltX: savedCam.tiltX, tiltY: savedCam.tiltY }
+        function saveCam() {
+          try {
+            localStorage.setItem(CAM_LS_KEY, JSON.stringify({
+              ox: Number(camTgt.ox.toFixed(4)),
+              oy: Number(camTgt.oy.toFixed(4)),
+              zoom: Number(camTgt.zoom.toFixed(3)),
+              tiltX: Number(camTgt.tiltX.toFixed(3)),
+              tiltY: Number(camTgt.tiltY.toFixed(3))
+            }))
+          } catch (e) { /* 忽略 */ }
+        }
+        var lastGeom = { cx: 300, cy: 300, R: 140 }
+        var dragMode = '' // 'spin-ws' | 'spin-tool' | 'spin-core' | 'pan' | 'camera' | ''
+        var dragStartX = 0, dragStartY = 0, dragLastX = 0, dragLastY = 0, dragMoved = false
+        var rightDragStartX = 0, rightDragStartY = 0, rightDragMoved = false
+        var dragOrigin = { ox: 0, oy: 0, tiltX: 0, tiltY: 0 }
+        var smoothEnergy = 0 // 0 = 沉静静止，1 = 活跃呼吸运行（非对称电影级惯性：渐进蓄能 + 优雅退潮）
+        var prevActiveState = false
+        var doneBloom = 0    // 运行结束收尾绽放余韵（借鉴 openclaw-jarvis-ui doneBloom）
+        // RGB 全通道平滑融色状态（告别 1 帧硬切）
+        function parseRgb(str) {
+          var p = String(str || '255,255,255').split(',')
+          return [Number(p[0]) || 0, Number(p[1]) || 0, Number(p[2]) || 0]
+        }
+        function lerpRgbArr(cur, tgt, k) {
+          cur[0] += (tgt[0] - cur[0]) * k
+          cur[1] += (tgt[1] - cur[1]) * k
+          cur[2] += (tgt[2] - cur[2]) * k
+          return Math.round(cur[0]) + ',' + Math.round(cur[1]) + ',' + Math.round(cur[2])
+        }
+        var palKeys = ['core0', 'core1', 'core2', 'hi', 'lo', 'line', 'ring', 'active', 'mem']
+        var initPal = palettes[skinRef.current] || palettes.stark
+        var curPalRgb = {}
+        for (var pk0 = 0; pk0 < palKeys.length; pk0++) curPalRgb[palKeys[pk0]] = parseRgb(initPal[palKeys[pk0]])
+        var curPalSpeed = initPal.speed
+        var mouseTX = 0, mouseTY = 0, mouseX = 0, mouseY = 0
+        var mousePX = -999, mousePY = -999, mouseIn = false
+
+        function findHit(px, py) {
+          for (var hi = hitZones.length - 1; hi >= 0; hi--) {
+            var hz = hitZones[hi]
+            if (Math.hypot(px - hz.x, py - hz.y) <= hz.r) return hz
+          }
+          return null
+        }
+        function onPointerDown(ev) {
+          if (ev.button !== 0 && ev.button !== 2) return
+          var rect = canvas.getBoundingClientRect()
+          if (!rect.width || !rect.height) return
+          var dprNow = Math.min(window.devicePixelRatio || 1, 3)
+          var px = (ev.clientX - rect.left) * dprNow
+          var py = (ev.clientY - rect.top) * dprNow
+          var distR = Math.hypot(px - lastGeom.cx, py - lastGeom.cy) / Math.max(1, lastGeom.R)
+          if (ev.button === 2) {
+            // 右键按住拖拽 → 自由调节 3D 整体视角；原地右键单击节点 → 打开对应右键菜单
+            dragMode = 'camera'
+            rightDragStartX = ev.clientX
+            rightDragStartY = ev.clientY
+            rightDragMoved = false
+          } else {
+            // 左键按住：
+            //   按在球核上 → 自由上下左右 3D 拨转中枢球（带惯性滑行），把任意方位记忆节点转到正面
+            //   按在一轨工具 / 二轨工作区上 → 视角不动，平滑拨转对应轨道
+            //   按在外部空白区域 → 整体平移展示位置
+            if (distR <= 1.14) dragMode = 'spin-core'
+            else if (distR <= 1.43) dragMode = 'spin-tool'
+            else if (distR <= 1.88) dragMode = 'spin-ws'
+            else dragMode = 'pan'
+          }
+          dragStartX = ev.clientX
+          dragStartY = ev.clientY
+          dragLastX = ev.clientX
+          dragLastY = ev.clientY
+          if (dragMode === 'spin-core') { coreVelX = 0; coreVelY = 0 }
+          dragMoved = false
+          dragOrigin = { ox: camTgt.ox, oy: camTgt.oy, tiltX: camTgt.tiltX, tiltY: camTgt.tiltY }
+          try { canvas.setPointerCapture(ev.pointerId) } catch (e) { /* 忽略 */ }
+          canvas.classList.add('dragging')
+        }
+        function onPointerMove(ev) {
+          var rect = canvas.getBoundingClientRect()
+          if (!rect.width || !rect.height) return
+          var dprNow = Math.min(window.devicePixelRatio || 1, 3)
+          mouseTX = ((ev.clientX - rect.left) / rect.width - 0.5) * 0.42
+          mouseTY = ((ev.clientY - rect.top) / rect.height - 0.5) * 0.32
+          mousePX = (ev.clientX - rect.left) * dprNow
+          mousePY = (ev.clientY - rect.top) * dprNow
+          mouseIn = true
+          if (dragMode) {
+            var dx = ev.clientX - dragStartX
+            var dy = ev.clientY - dragStartY
+            var stepX = ev.clientX - dragLastX
+            var stepY = ev.clientY - dragLastY
+            dragLastX = ev.clientX
+            dragLastY = ev.clientY
+            if (Math.hypot(dx, dy) > 4) dragMoved = true
+            if (dragMode === 'camera') {
+              if (Math.hypot(dx, dy) > 5) rightDragMoved = true
+              camTgt.tiltY = dragOrigin.tiltY + dx * 0.0075
+              camTgt.tiltX = clamp(dragOrigin.tiltX + dy * 0.006, -0.95, 0.95)
+            } else if (dragMode === 'pan') {
+              camTgt.ox = clamp(dragOrigin.ox + dx / rect.width, -0.45, 0.45)
+              camTgt.oy = clamp(dragOrigin.oy + dy / rect.height, -0.42, 0.42)
+            } else if (dragMode === 'spin-ws') {
+              // 视角不动，仅平滑拨转二轨工作区主轨（手动拨转后暂缓自动对正 6 秒）
+              ringRot += stepX * 0.0085
+              wsManualHold = 6.0
+            } else if (dragMode === 'spin-tool') {
+              // 视角不动，平滑拨转一轨工具轨道（手动拨转后暂缓自动对正 6 秒）
+              toolRot += stepX * 0.0085
+              toolManualHold = 6.0
+            } else if (dragMode === 'spin-core') {
+              // 屏幕空间 3D 轨迹球旋转：支持上下左右全方向拨转，松手带自然惯性滑行（手动拨转后暂缓自动对正 6 秒）
+              var dRy = -stepX * 0.0085
+              var dRx = stepY * 0.0085
+              coreMat = matOrthonormalize(matMul(matMul(matRotX(dRx), matRotY(dRy)), coreMat))
+              coreVelX = clamp(coreVelX * 0.4 + dRx * 0.6, -0.14, 0.14)
+              coreVelY = clamp(coreVelY * 0.4 + dRy * 0.6, -0.14, 0.14)
+              coreManualHold = 6.0
+            }
+            return
+          }
+          var hit = findHit(mousePX, mousePY)
+          hoveredKey = hit ? hit.key : ''
+          canvas.classList.toggle('clickable', !!(hit && (hit.sid || hit.wsId)))
+        }
+        function onPointerUp(ev) {
+          if (!dragMode) return
+          var wasMoved = dragMoved
+          dragMode = ''
+          canvas.classList.remove('dragging')
+          try { canvas.releasePointerCapture(ev.pointerId) } catch (e) { /* 忽略 */ }
+          if (wasMoved) saveCam()
+        }
+        function onPointerLeave() {
+          if (dragMode) return
+          mouseTX = 0; mouseTY = 0; mouseIn = false; hoveredKey = ''
+          canvas.classList.remove('clickable')
+        }
+        function onWheel(ev) {
+          ev.preventDefault()
+          ev.stopPropagation()
+          var factor = ev.deltaY < 0 ? 1.09 : (1 / 1.09)
+          camTgt.zoom = clamp(camTgt.zoom * factor, 0.55, 1.85)
+          saveCam()
+        }
+        function onDoubleClick(ev) {
+          var rect = canvas.getBoundingClientRect()
+          if (!rect.width || !rect.height) return
+          var dprNow = Math.min(window.devicePixelRatio || 1, 3)
+          var hit = findHit((ev.clientX - rect.left) * dprNow, (ev.clientY - rect.top) * dprNow)
+          if (hit) return // 双击节点不误复位
+          camTgt.ox = 0; camTgt.oy = 0; camTgt.zoom = 1; camTgt.tiltX = 0; camTgt.tiltY = 0
+          coreMat = matRotX(0.16); coreVelX = 0; coreVelY = 0
+          saveCam()
+        }
+        function onCanvasClick(ev) {
+          if (dragMoved) { dragMoved = false; return }
+          var rect = canvas.getBoundingClientRect()
+          if (!rect.width || !rect.height) return
+          var dprNow = Math.min(window.devicePixelRatio || 1, 3)
+          var px = (ev.clientX - rect.left) * dprNow
+          var py = (ev.clientY - rect.top) * dprNow
+          var hit = findHit(px, py)
+          if (hit && hit.sid && typeof onPickRef.current === 'function') {
+            onPickRef.current(hit.sid)
+          } else if (hit && hit.wsId && typeof onPickWsRef.current === 'function') {
+            onPickWsRef.current(hit.wsId)
+          }
+        }
+        function onContextMenu(ev) {
+          ev.preventDefault()
+          ev.stopPropagation()
+          var movedFar = rightDragMoved || Math.hypot(ev.clientX - rightDragStartX, ev.clientY - rightDragStartY) > 6
+          rightDragMoved = false
+          if (movedFar) return
+          var rect = canvas.getBoundingClientRect()
+          if (!rect.width || !rect.height) return
+          var dprNow = Math.min(window.devicePixelRatio || 1, 3)
+          var px = (ev.clientX - rect.left) * dprNow
+          var py = (ev.clientY - rect.top) * dprNow
+          var hit = findHit(px, py)
+          if (hit && typeof onContextHitRef.current === 'function') {
+            onContextHitRef.current(ev, hit)
+          }
+        }
+        canvas.addEventListener('pointerdown', onPointerDown)
+        window.addEventListener('pointermove', onPointerMove, { passive: true })
+        window.addEventListener('pointerup', onPointerUp)
+        canvas.addEventListener('pointerleave', onPointerLeave, { passive: true })
+        canvas.addEventListener('wheel', onWheel, { passive: false })
+        canvas.addEventListener('contextmenu', onContextMenu)
+        canvas.addEventListener('dblclick', onDoubleClick)
+        canvas.addEventListener('click', onCanvasClick)
+
+        function resize() {
+          var rect = canvas.getBoundingClientRect()
+          var dpr = Math.min(window.devicePixelRatio || 1, 3)
+          var w = Math.max(160, Math.round(rect.width * dpr))
+          var h = Math.max(160, Math.round(rect.height * dpr))
+          if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h }
+        }
+
+        function drawPillTag(x, y, text, accentRgb, active, dpr, alignLeft, fontScale) {
+          if (!text) return
+          var sc = Number(fontScale) || 1
+          var fs = Math.round((active ? 10.5 : 9.5) * sc * (dpr * 0.68))
+          ctx.font = ((active || sc > 1.15) ? '700 ' : '500 ') + fs + 'px ' + FONT
+          var tw = ctx.measureText(text).width
+          var padX = (active ? 6.5 : 5.5) * sc * (dpr * 0.58), padY = (active ? 3.8 : 3.0) * sc * (dpr * 0.58)
+          var bw = tw + padX * 2, bh = fs + padY * 2
+          var offX = 9 * (dpr * 0.55)
+          var bx = alignLeft ? (x - offX - bw) : (x + offX), by = y - bh * 0.5
+          ctx.fillStyle = active ? 'rgba(6,22,38,0.9)' : 'rgba(6,16,28,0.76)'
+          ctx.strokeStyle = 'rgba(' + accentRgb + ',' + (active ? '0.82' : '0.45') + ')'
+          ctx.lineWidth = Math.max(0.8, (sc > 1.15 ? 1.05 : 0.9) * (dpr * 0.55))
+          ctx.beginPath()
+          if (ctx.roundRect) ctx.roundRect(bx, by, bw, bh, 5.5 * (dpr * 0.55))
+          else ctx.rect(bx, by, bw, bh)
+          ctx.fill(); ctx.stroke()
+          ctx.fillStyle = (active || sc > 1.15) ? 'rgba(246,252,255,0.98)' : 'rgba(224,242,254,0.88)'
+          ctx.textBaseline = 'middle'
+          ctx.fillText(text, bx + padX, y + 0.5)
+        }
+
+        var lastDrawAt = 0
+        function draw(now) {
+          // 静止挂机智能节流（~32fps 省电省风扇）；一旦拖拽/惯性滑行/鼠标移入或任意 Agent 运行/归口立刻满帧 60fps
+          var camSettling = Math.abs(camTgt.ox - camCur.ox) > 0.001 || Math.abs(camTgt.oy - camCur.oy) > 0.001 || Math.abs(camTgt.zoom - camCur.zoom) > 0.002 || Math.abs(camTgt.tiltX - camCur.tiltX) > 0.002 || Math.abs(camTgt.tiltY - camCur.tiltY) > 0.002 || Math.abs(coreVelX) > 0.0004 || Math.abs(coreVelY) > 0.0004
+          if (!dragMode && !camSettling && smoothEnergy < 0.03 && !mouseIn && !hoveredKey && (now - lastDrawAt) < 30) {
+            rafId = requestAnimationFrame(draw)
+            return
+          }
+          lastDrawAt = now
+          resize()
+          var dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000))
+          last = now
+          var jPr = prefsRef.current || {}
+          var prefBright = clamp(Number(jPr.brightness) || 1, 0.5, 2.0)
+          var prefCore = clamp(Number(jPr.coreGlow) || 1, 0.15, 2.0)
+          var prefSpeed = clamp(Number(jPr.animSpeed) || 1, 0.25, 2.5)
+          var prefAutoFocus = jPr.autoFocus !== false
+          var prefLabels = jPr.showLabels !== false
+          var prefAllWsChats = !!jPr.showAllWsAndChats
+          var prefPad = jPr.syncBackdropPad !== false
+          var dtAnim = dt * prefSpeed
+          if (resetTickRef.current !== lastHandledResetTick) {
+            lastHandledResetTick = resetTickRef.current
+            camTgt.ox = 0; camTgt.oy = 0; camTgt.zoom = 1; camTgt.tiltX = 0; camTgt.tiltY = 0
+            coreMat = matRotX(0.16); coreVelX = 0; coreVelY = 0
+            coreManualHold = 0; wsManualHold = 0; toolManualHold = 0
+            saveCam()
+          }
+          T += dtAnim
+          if (mouseIn && !dragMode && hitZones.length) {
+            var liveHit = findHit(mousePX, mousePY)
+            hoveredKey = liveHit ? liveHit.key : ''
+            canvas.classList.toggle('clickable', !!(liveHit && (liveHit.sid || liveHit.wsId)))
+          }
+          hitZones = []
+
+          var phase = phaseRef.current
+          var skin = skinRef.current
+          var oData = orbitDataRef.current || { workspaces: [], memories: [], tools: [] }
+          var wsList = Array.isArray(oData.workspaces) ? oData.workspaces : []
+          var memList = Array.isArray(oData.memories) ? oData.memories : []
+          var toolList = Array.isArray(oData.tools) ? oData.tools : []
+          var skillList = Array.isArray(oData.skills) ? oData.skills : []
+          var isActive = phase === 'routing' || phase === 'running'
+          // 收尾绽放余韵检测
+          if (!isActive && prevActiveState) {
+            doneBloom = 1.0
+          }
+          prevActiveState = isActive
+          if (doneBloom > 0.004) doneBloom *= Math.exp(-dt * 0.42)
+          else doneBloom = 0
+
+          var targetEnergy = phase === 'routing' ? 1.0 : phase === 'running' ? 0.88 : phase === 'ambiguous' ? 0.42 : 0.0
+          // 从容电影级唤醒曲线：启动 ~4.5s 渐进点亮（0.28），收尾 ~4.8s 缓退（0.25），受动效速度滑块统一调节
+          var rampRate = targetEnergy > smoothEnergy ? 0.28 : 0.25
+          smoothEnergy += (targetEnergy - smoothEnergy) * Math.min(1, dtAnim * rampRate)
+          vertPhase += dtAnim * (0.52 + smoothEnergy * 0.32)
+          memFlowPhase += dtAnim * (0.28 + smoothEnergy * 0.18)
+          wsWavePhase += dtAnim * (0.85 + smoothEnergy * 0.75)
+          fanPhase += dtAnim * (0.24 + smoothEnergy * 0.14)
+
+          // RGB 全通道平滑融色：始终跟随用户选的中枢皮肤颜色（仅 error 报错时切告警红）
+          var targetPal = (phase === 'error')
+            ? palettes.error
+            : (palettes[skin] || palettes.stark)
+          var targetSp = targetPal.speed * (phase === 'routing' ? 1.18 : phase === 'running' ? 1.12 : phase === 'ambiguous' ? 1.06 : 1.0)
+          var colK = Math.min(1, dt * (isActive ? 0.52 : 0.48))
+          var pal = { speed: curPalSpeed }
+          for (var pk = 0; pk < palKeys.length; pk++) {
+            var kName = palKeys[pk]
+            pal[kName] = lerpRgbArr(curPalRgb[kName], parseRgb(targetPal[kName]), colK)
+          }
+          curPalSpeed += (targetSp - curPalSpeed) * colK
+          pal.speed = curPalSpeed
+
+          // ── 静止禅意呼吸 vs 运行深沉动态呼吸波形（约 4.3 秒一次完整起伏，饱满可见、不急促） ──
+          var idleBreath = 0.5 + 0.5 * Math.sin(T * 0.72)
+          var runSin = Math.sin(T * 1.45)
+          var runBreath = Math.pow(0.5 + 0.5 * runSin, 1.65)
+          var breathVal = idleBreath * (1 - smoothEnergy) + runBreath * smoothEnergy
+
+          // 平滑追踪用户拖拽/缩放/3D 旋转目标（提前计算视角矩阵，供下方自动正面朝向引导共用）
+          mouseX += (mouseTX - mouseX) * Math.min(1, dt * 4.5)
+          mouseY += (mouseTY - mouseY) * Math.min(1, dt * 4.5)
+          var camK = Math.min(1, dt * 9.5)
+          camCur.ox += (camTgt.ox - camCur.ox) * camK
+          camCur.oy += (camTgt.oy - camCur.oy) * camK
+          camCur.zoom += (camTgt.zoom - camCur.zoom) * camK
+          camCur.tiltX += (camTgt.tiltX - camCur.tiltX) * camK
+          camCur.tiltY += (camTgt.tiltY - camCur.tiltY) * camK
+
+          var w = canvas.width, h = canvas.height
+          var dpr = Math.min(window.devicePixelRatio || 1, 3)
+          var baseCx = w * 0.5
+          var cx = baseCx + camCur.ox * w
+          var cy = h * 0.51 + camCur.oy * h
+          var R = Math.min(w, h) * (w > h * 1.12 ? 0.285 : 0.255) * camCur.zoom
+          lastGeom.cx = cx; lastGeom.cy = cy; lastGeom.R = R
+          var fov = 3.4
+          var orbRX = 0.56 + camCur.tiltX + Math.sin(T * 0.22) * 0.035 + mouseY * 0.22
+          var orbRY = camCur.tiltY + mouseX * 0.28
+          var orbRZ = -0.16 + Math.cos(T * 0.18) * 0.02
+          var viewMat = matMul(
+            matRotX(camCur.tiltX + Math.sin(T * 0.24) * 0.035 + mouseY * 0.28),
+            matRotY(camCur.tiltY + mouseX * 0.36)
+          )
+
+          // ── 预采集当前运行中工作区弧段 & 活跃记忆签名，驱动自动转到正面与局部发散 ──
+          var wCountPre = Math.max(1, wsList.length)
+          var wSlotPre = TAU / wCountPre
+          var wGapPre = Math.min(0.036, wSlotPre * 0.16)
+          var activeWsSpans = []
+          var activeWsLabels = []
+          var firstActWsIdx = -1
+          for (var awi = 0; awi < wsList.length; awi++) {
+            if (wsList[awi] && wsList[awi].active) {
+              if (firstActWsIdx < 0) firstActWsIdx = awi
+              var aCPre = (awi + 0.5) * wSlotPre + 0.15
+              activeWsSpans.push([aCPre - wSlotPre * 0.5 + wGapPre * 0.5, aCPre + wSlotPre * 0.5 - wGapPre * 0.5])
+              activeWsLabels.push(wsList[awi].wsId || wsList[awi].label || String(awi))
+            }
+          }
+          var hasActiveWs = activeWsSpans.length > 0
+          var activeWsSig = activeWsLabels.join('|')
+          if (activeWsSig && activeWsSig !== prevActiveWsSig) wsManualHold = 0
+          prevActiveWsSig = activeWsSig
+
+          var mStepPre = memList.length ? Math.max(1, Math.floor(N / Math.min(N, memList.length))) : 1
+          var activeMemUx = 0, activeMemUy = 0, activeMemUz = 0, activeMemCount = 0
+          var firstActMemV = null
+          var activeMemLabels = []
+          for (var ami = 0; ami < memList.length && ami * mStepPre < N; ami++) {
+            if (memList[ami] && memList[ami].active) {
+              var amv = verts[(ami * mStepPre + 3) % N]
+              if (!firstActMemV) firstActMemV = amv
+              activeMemUx += amv.ux; activeMemUy += amv.uy; activeMemUz += amv.uz
+              activeMemCount += 1
+              activeMemLabels.push(memList[ami].label || String(ami))
+            }
+          }
+          var hasActiveMem = activeMemCount > 0
+          var activeMemSig = activeMemLabels.join('|')
+          if (activeMemSig && activeMemSig !== prevActiveMemSig) coreManualHold = 0
+          prevActiveMemSig = activeMemSig
+
+          if (coreManualHold > 0) coreManualHold = Math.max(0, coreManualHold - dt)
+          if (wsManualHold > 0) wsManualHold = Math.max(0, wsManualHold - dt)
+          if (toolManualHold > 0) toolManualHold = Math.max(0, toolManualHold - dt)
+
+          var firstActToolIdx = -1
+          var activeToolLabels = []
+          for (var ati = 0; ati < toolList.length; ati++) {
+            if (toolList[ati] && (toolList[ati].active || toolList[ati].warn)) {
+              if (firstActToolIdx < 0) firstActToolIdx = ati
+              activeToolLabels.push(toolList[ati].label || String(ati))
+            }
+          }
+          var activeToolSig = activeToolLabels.join('|')
+          if (activeToolSig && activeToolSig !== prevActiveToolSig) toolManualHold = 0
+          prevActiveToolSig = activeToolSig
+
+          function angleInActiveWs(localAngle) {
+            for (var sIdx = 0; sIdx < activeWsSpans.length; sIdx++) {
+              var sp0 = activeWsSpans[sIdx][0], sp1 = activeWsSpans[sIdx][1]
+              var mid = (sp0 + sp1) * 0.5, half = (sp1 - sp0) * 0.5
+              var diffA = Math.atan2(Math.sin(localAngle - mid), Math.cos(localAngle - mid))
+              if (Math.abs(diffA) <= half) return 1 - Math.pow(Math.abs(diffA) / Math.max(0.001, half), 2.2) * 0.35
+            }
+            return 0
+          }
+
+          // 按鼠标悬停部位独立暂停对应转动（通过命中节点类型 + 3D 轨道平面精确反投影判定）
+          var hoverKind = hoveredKey ? hoveredKey.split(':')[0] : ''
+          var hoverScreenR = mouseIn ? (Math.hypot(mousePX - cx, mousePY - cy) / Math.max(1, R)) : 99
+          var orbHoverR = 99
+          if (mouseIn && R > 1) {
+            var hsx = (mousePX - cx) / R, hsy = (mousePY - cy) / R
+            var hcy1 = Math.cos(orbRX), hcz1 = Math.sin(orbRX)
+            var hcx2 = hcz1 * Math.sin(orbRY), hnz = hcz1 * Math.cos(orbRY)
+            var hnx = hcx2 * Math.cos(orbRZ) - hcy1 * Math.sin(orbRZ)
+            var hny = hcx2 * Math.sin(orbRZ) + hcy1 * Math.cos(orbRZ)
+            var hDen = hnx * hsx + hny * hsy + hnz * fov
+            if (Math.abs(hDen) > 0.06) {
+              var ht = (hnz * fov) / hDen
+              if (ht > 0.15 && ht < 4.5) orbHoverR = Math.hypot(ht * hsx, ht * hsy, fov * (ht - 1))
+            }
+          }
+          var pauseSkill = hoverKind === 'skill' || (mouseIn && !dragMode && hoverKind !== 'mem' && hoverKind !== 'tool' && hoverKind !== 'ws' && hoverKind !== 'chat' && orbHoverR >= 0.48 && orbHoverR <= 0.74)
+          var pauseTool = hoverKind === 'tool' || (mouseIn && !dragMode && hoverKind !== 'mem' && hoverKind !== 'ws' && hoverKind !== 'chat' && orbHoverR >= 1.18 && orbHoverR <= 1.43)
+          var pauseWs = hoverKind === 'ws' || hoverKind === 'chat' || (mouseIn && !dragMode && hoverKind !== 'mem' && hoverKind !== 'tool' && orbHoverR >= 1.44 && orbHoverR <= 2.02)
+          var pauseCore = hoverKind === 'mem' || (mouseIn && !dragMode && !pauseSkill && !pauseTool && !pauseWs && hoverScreenR <= 1.04)
+
+          // 旋转：dt 增量平滑积分；悬停到哪个部位就仅停止该部位转动，移开后恢复
+          if (dragMode === 'spin-core') {
+            var holdDecay = Math.exp(-dt * 14)
+            coreVelX *= holdDecay
+            coreVelY *= holdDecay
+          } else {
+            var focusMemNow = !pauseCore && prefAutoFocus && hasActiveMem && (isActive || smoothEnergy > 0.08) && coreManualHold <= 0
+            if (focusMemNow) {
+              coreVelX *= Math.exp(-dt * 6)
+              coreVelY *= Math.exp(-dt * 6)
+              var avgLen = Math.hypot(activeMemUx, activeMemUy, activeMemUz)
+              var uMx = avgLen > 0.15 ? activeMemUx / avgLen : firstActMemV.ux
+              var uMy = avgLen > 0.15 ? activeMemUy / avgLen : firstActMemV.uy
+              var uMz = avgLen > 0.15 ? activeMemUz / avgLen : firstActMemV.uz
+              var curCx = coreMat[0] * uMx + coreMat[1] * uMy + coreMat[2] * uMz
+              var curCy = coreMat[3] * uMx + coreMat[4] * uMy + coreMat[5] * uMz
+              var curCz = coreMat[6] * uMx + coreMat[7] * uMy + coreMat[8] * uMz
+              // 目标朝向：正前方略偏右上 (0.16, -0.32, -0.9338)，避开球心重叠以便光点流清晰可见
+              var vT = matTranspose(viewMat)
+              var txS = 0.16, tyS = -0.32, tzS = -0.9338
+              var tgtCx = vT[0] * txS + vT[1] * tyS + vT[2] * tzS
+              var tgtCy = vT[3] * txS + vT[4] * tyS + vT[5] * tzS
+              var tgtCz = vT[6] * txS + vT[7] * tyS + vT[8] * tzS
+              var dotM = clamp(curCx * tgtCx + curCy * tgtCy + curCz * tgtCz, -1, 1)
+              var axM = curCy * tgtCz - curCz * tgtCy
+              var ayM = curCz * tgtCx - curCx * tgtCz
+              var azM = curCx * tgtCy - curCy * tgtCx
+              var sinM = Math.hypot(axM, ayM, azM)
+              var thetaM = Math.atan2(sinM, dotM)
+              if (thetaM > 0.015) {
+                if (sinM < 1e-4) { axM = 0; ayM = 1; azM = 0 }
+                var stepM = Math.min(thetaM, thetaM * dt * 0.72, dt * 0.48)
+                coreMat = matOrthonormalize(matMul(matRotAxis(axM, ayM, azM, stepM), coreMat))
+              }
+            } else {
+              var spinStep = pauseCore ? 0 : (dtAnim * pal.speed * (1 + smoothEnergy * 0.25))
+              var inertK = Math.min(1.6, dt * 60)
+              var dInX = coreVelX * inertK
+              var dInY = coreVelY * inertK
+              if (Math.abs(dInX) > 0.00005 || Math.abs(dInY) > 0.00005) {
+                coreMat = matOrthonormalize(matMul(matMul(matRotX(dInX), matRotY(dInY + spinStep)), coreMat))
+                var damp = Math.exp(-dt * 4.2)
+                coreVelX *= damp
+                coreVelY *= damp
+                if (Math.abs(coreVelX) < 0.00015) coreVelX = 0
+                if (Math.abs(coreVelY) < 0.00015) coreVelY = 0
+              } else if (spinStep !== 0) {
+                coreMat = matOrthonormalize(matMul(matRotY(spinStep), coreMat))
+              }
+            }
+          }
+
+          // 轨道平滑缓旋：悬停所在轨道时独立静止，其它轨道继续运行
+          var aFrontRing = -Math.PI * 0.5 + Math.atan2(Math.cos(orbRX) * Math.sin(orbRY), Math.cos(orbRY))
+          if (dragMode !== 'spin-ws' && !pauseWs) {
+            if (prefAutoFocus && firstActWsIdx >= 0 && wsManualHold <= 0) {
+              var baseActWa = (firstActWsIdx + 0.5) * wSlotPre + 0.15
+              var ringTgt = aFrontRing - baseActWa
+              var dRing = Math.atan2(Math.sin(ringTgt - ringRot), Math.cos(ringTgt - ringRot))
+              ringRot += dRing * Math.min(1, dt * 0.78)
+            } else {
+              ringRot += dtAnim * (0.022 + smoothEnergy * 0.012)
+            }
+          }
+          if (!pauseSkill) {
+            skillRot += dtAnim * (0.036 + smoothEnergy * 0.022)
+          }
+          if (dragMode !== 'spin-tool' && !pauseTool) {
+            if (prefAutoFocus && firstActToolIdx >= 0 && toolManualHold <= 0) {
+              var tSlotPre = TAU / Math.max(1, toolList.length)
+              // 工具偏正前略偏右 (+0.28 rad) 避开正下方工作区标签重叠
+              var baseActTa = (firstActToolIdx + 0.5) * tSlotPre + 0.25
+              var toolTgt = (aFrontRing + 0.28) - baseActTa
+              var dTool = Math.atan2(Math.sin(toolTgt - toolRot), Math.cos(toolTgt - toolRot))
+              toolRot += dTool * Math.min(1, dt * 0.9)
+            } else {
+              toolRot -= dtAnim * (0.022 + smoothEnergy * 0.012)
+            }
+          }
+          if (!pauseCore) innerRingRot -= dtAnim * (0.02 + smoothEnergy * 0.012)
+          if (!pauseWs) tickRot += dtAnim * (0.014 + smoothEnergy * 0.01)
+
+          if (isActive) {
+            beatT -= dt * (0.28 + smoothEnergy * 0.12)
+            sinceBeat += dt
+            if (beatT <= 0) {
+              beatT += PATTERN[beatI++ % PATTERN.length]
+              sinceBeat = 0
+              for (var kl = 0; kl < wedgeLayers.length; kl++) {
+                var wl = wedgeLayers[kl].wedges
+                if (wl.length) {
+                  var wk = wl[(rnd() * wl.length) | 0]
+                  wk.kick = rr(0.28, 0.62)
+                  if (rnd() < 0.35) wk.prof = makeProfile(wk.n)
+                }
+              }
+              ringGlyphs[(rnd() * ringGlyphs.length) | 0].flash = 1
+              // 运行时仅在正在运行的工作区弧段内爆发外射飞星射线
+              if (hasActiveWs) {
+                var pickSp = activeWsSpans[(rnd() * activeWsSpans.length) | 0]
+                var bAng2 = rr(pickSp[0], pickSp[1])
+                for (var bf = 0; bf < 2; bf++) {
+                  flyers.push(newFlyer(false, true, bAng2))
+                  if (flyers.length > 48) flyers.shift()
+                }
+              }
+            }
+            env = Math.exp(-sinceBeat * 1.8) * smoothEnergy
+          } else {
+            env *= Math.exp(-dt * 1.8)
+          }
+
+          ctx.clearRect(0, 0, w, h)
+          var isSyncBg = !!transparentBgRef.current
+          var visMul = (isSyncBg ? 1.85 : 1.78) * prefBright
+          var lwMul = isSyncBg ? 1.32 : 1.24
+
+          // ── A. 最底层环境光晕（透明壁纸模式下按设置决定是否铺球域柔暗光垫） ──
+          if (isSyncBg && prefPad) {
+            var padG = ctx.createRadialGradient(cx, cy, R * 0.08, cx, cy, R * 1.78)
+            padG.addColorStop(0, 'rgba(2,8,16,0.58)')
+            padG.addColorStop(0.56, 'rgba(2,8,16,0.32)')
+            padG.addColorStop(0.84, 'rgba(2,8,16,0.09)')
+            padG.addColorStop(1, 'rgba(0,0,0,0)')
+            ctx.fillStyle = padG
+            ctx.beginPath(); ctx.arc(cx, cy, R * 1.8, 0, TAU); ctx.fill()
+          }
+          var ambG = ctx.createRadialGradient(cx, cy, R * 0.1, cx, cy, R * (1.48 + breathVal * 0.22 * smoothEnergy))
+          ambG.addColorStop(0, 'rgba(' + pal.core2 + ',' + Math.min(0.62, (0.2 + breathVal * 0.14 * smoothEnergy) * visMul).toFixed(3) + ')')
+          ambG.addColorStop(0.54, 'rgba(' + pal.core2 + ',' + (0.06 * visMul).toFixed(3) + ')')
+          ambG.addColorStop(1, 'rgba(0,0,0,0)')
+          ctx.fillStyle = ambG
+          ctx.beginPath(); ctx.arc(cx, cy, R * 1.75, 0, TAU); ctx.fill()
+
+          // 每帧更新 HALOFLUX 4 层楔形包络状态 + 飞星推进（放慢舒缓节奏）
+          for (var uli = 0; uli < wedgeLayers.length; uli++) {
+            var uLr = wedgeLayers[uli]
+            for (var uwi = 0; uwi < uLr.wedges.length; uwi++) {
+              var uwd = uLr.wedges[uwi]
+              uwd.flow += dt * uwd.dsp * (0.18 + 0.85 * smoothEnergy + 0.65 * env)
+              if (uLr.dyn === 'bounce') {
+                var ubIdle = uwd.base * (0.26 + 0.12 * Math.sin(T * 0.72 + uwd.ph))
+                var ubTgt = Math.min(1, ubIdle + uwd.kick * 0.58 + breathVal * 0.22 * smoothEnergy)
+                uwd.kick *= Math.exp(-dt * 1.5)
+                uwd.len += (ubTgt - uwd.len) * Math.min(1, (ubTgt > uwd.len ? 4.2 : 1.4) * dt)
+              } else {
+                var usIdle = uwd.base * (0.32 + 0.24 * (0.5 + 0.5 * Math.sin(T * uwd.f1 * 0.75 + uwd.ph)))
+                var usTgt = Math.min(1.0, usIdle + uwd.kick * 0.45 + breathVal * 0.18 * smoothEnergy)
+                uwd.kick *= Math.exp(-dt * 1.2)
+                uwd.len += (usTgt - uwd.len) * Math.min(1, (usTgt > uwd.len ? 2.4 : 1.1) * dt)
+              }
+            }
+          }
+          for (var ufi = flyers.length - 1; ufi >= 0; ufi--) {
+            var ufl = flyers[ufi]
+            ufl.r += ufl.sp * dtAnim * (0.14 + 0.18 * smoothEnergy + 0.12 * env)
+            if (ufl.r - ufl.len > 2.24) {
+              if (ufl.burst) { flyers.splice(ufi, 1); continue }
+              flyers[ufi] = newFlyer(false, false, 0)
+            }
+          }
+          for (var ugi = 0; ugi < ringGlyphs.length; ugi++) {
+            if (ringGlyphs[ugi].flash > 0) ringGlyphs[ugi].flash = Math.max(0, ringGlyphs[ugi].flash - dt * 1.4)
+          }
+
+          // ── 空间 4 层功能化轨道：核内(0.54R~0.68R)=已装技能，球壳(1.0R)=记忆，一轨(1.24R~1.36R)=实时工具，二轨(1.50R~1.66R)=工作区+外围对话星点 ──
+          var R_SK_IN = 0.54, R_SK_OUT = 0.68   // 核内（记忆壳内部）：已装技能（跟随中枢主题配色）
+          var R_T1_IN = 1.24, R_T1_OUT = 1.36   // 一轨：实时工具（宿主真实已注册工具 + 实时调用）
+          var R_W2_IN = 1.50, R_W2_OUT = 1.66   // 二轨：全部可运行工作区 + 无连线外围对话星光点
+          var hoverTagDraw = null
+          var allWsChatTags = []
+          // 核内技能轨道渲染器（跟随中枢主题配色，与外层轨道完全统一）
+          var drawInnerSkillOrbit = function (frontOnly) {
+            ctx.save()
+            ctx.globalCompositeOperation = 'lighter'
+            drawOrbitRing3D(R_SK_IN, 64, orbRX, orbRY, orbRZ, R, fov, cx, cy, skillRot, function (i, p0, p1, z) {
+              if (frontOnly ? (z > 0.02) : (z <= 0.02)) return
+              if (i % 5 === 4) return
+              var df = clamp((1.5 - z) / 2.6, 0.24, 1)
+              ctx.strokeStyle = 'rgba(' + pal.active + ',' + Math.min(1, df * (0.52 + smoothEnergy * 0.24) * visMul).toFixed(3) + ')'
+              ctx.lineWidth = Math.max(0.75, 1.0 * df * lwMul * (dpr * 0.55))
+              ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke()
+            })
+            drawOrbitRing3D(R_SK_OUT, 64, orbRX, orbRY, orbRZ, R, fov, cx, cy, skillRot, function (i, p0, p1, z) {
+              if (frontOnly ? (z > 0.02) : (z <= 0.02)) return
+              if (i % 4 === 3) return
+              var df = clamp((1.5 - z) / 2.6, 0.22, 1)
+              ctx.strokeStyle = 'rgba(' + pal.ring + ',' + Math.min(1, df * (0.44 + smoothEnergy * 0.22) * visMul).toFixed(3) + ')'
+              ctx.lineWidth = Math.max(0.7, 0.9 * df * lwMul * (dpr * 0.55))
+              ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke()
+            })
+            var skillMidR = (R_SK_IN + R_SK_OUT) * 0.5
+            var sCount = Math.max(1, skillList.length)
+            var sSlotSpan = TAU / sCount
+            var sGap = Math.min(0.036, sSlotSpan * 0.2)
+            for (var si3 = 0; si3 < skillList.length; si3++) {
+              var sk3 = skillList[si3]
+              var saCenter = (si3 + 0.5) * sSlotSpan + skillRot + 0.1
+              var sa0 = saCenter - sSlotSpan * 0.5 + sGap * 0.5
+              var sa1 = saCenter + sSlotSpan * 0.5 - sGap * 0.5
+              var sp3 = project3D(Math.cos(saCenter) * skillMidR, 0, Math.sin(saCenter) * skillMidR, orbRX, orbRY, orbRZ, R, fov, cx, cy)
+              if (frontOnly ? (sp3.z > 0.02) : (sp3.z <= 0.02)) continue
+              var sdf = clamp((1.55 - sp3.z) / 2.6, 0.3, 1)
+              var sRgb = sk3.active ? pal.active : sk3.bound ? pal.hi : pal.ring
+              var sKey = 'skill:' + si3 + ':' + sk3.label
+              var isHovS = hoveredKey === sKey
+              var sLit = !!(sk3.active || isHovS)
+              drawArcBand3D(
+                R_SK_IN + 0.01, R_SK_OUT - 0.01, sa0, sa1, 5,
+                orbRX, orbRY, orbRZ, R, fov, cx, cy,
+                'rgba(' + sRgb + ',' + Math.min(0.72, sdf * (sLit ? (0.44 + breathVal * 0.16) : sk3.bound ? 0.24 : 0.14) * visMul).toFixed(3) + ')',
+                'rgba(' + sRgb + ',' + Math.min(1, sdf * (sLit ? 0.96 : sk3.bound ? 0.68 : 0.46) * visMul).toFixed(3) + ')',
+                (sLit ? 1.25 : 0.8) * lwMul * (dpr * 0.55)
+              )
+              var dm = (sLit ? 3.2 : sk3.bound ? 2.4 : 1.9) * sp3.p * (dpr * 0.55)
+              ctx.fillStyle = 'rgba(' + (sLit ? pal.core0 : sRgb) + ',' + Math.min(1, sdf * (sLit ? 1 : sk3.bound ? 0.88 : 0.72) * visMul).toFixed(3) + ')'
+              ctx.beginPath()
+              ctx.moveTo(sp3.x, sp3.y - dm)
+              ctx.lineTo(sp3.x + dm, sp3.y)
+              ctx.lineTo(sp3.x, sp3.y + dm)
+              ctx.lineTo(sp3.x - dm, sp3.y)
+              ctx.closePath()
+              ctx.fill()
+              if (sk3.active) {
+                ctx.strokeStyle = 'rgba(' + pal.active + ',' + (sdf * (0.4 + breathVal * 0.34)).toFixed(3) + ')'
+                ctx.lineWidth = 1.0 * (dpr * 0.55)
+                ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(sp3.x, sp3.y); ctx.stroke()
+              }
+              if (frontOnly || sk3.active) {
+                hitZones.push({ kind: 'skill', x: sp3.x, y: sp3.y, r: Math.max(12, R * 0.068), sid: sk3.sid || '', wsId: '', label: sk3.label || '', key: sKey })
+              }
+              if (isHovS) {
+                hoverTagDraw = { x: sp3.x, y: sp3.y, text: (sk3.active ? '✦ 技能·激活 ' : sk3.bound ? '◆ 技能·已绑 ' : '◇ 技能 ') + sk3.label, rgb: sRgb }
+              } else if (prefLabels && sk3.active && frontOnly) {
+                ctx.save(); ctx.globalCompositeOperation = 'source-over'
+                drawPillTag(sp3.x, sp3.y, '✦ ' + sk3.label, sRgb, true, dpr)
+                ctx.restore()
+              }
+            }
+            ctx.restore()
+          }
+          var drawOuterOrbits = function (frontOnly) {
+            ctx.save()
+            ctx.globalCompositeOperation = 'lighter'
+
+            // ── 一轨（1.24R~1.36R）：实时工具轨道（跟随中枢色系双线） ──
+            drawOrbitRing3D(R_T1_IN, 84, orbRX, orbRY, orbRZ, R, fov, cx, cy, toolRot, function (i, p0, p1, z) {
+              if (frontOnly ? (z > 0.02) : (z <= 0.02)) return
+              var df = clamp((1.8 - z) / 3.1, 0.12, 1)
+              ctx.strokeStyle = 'rgba(' + pal.active + ',' + Math.min(1, df * (0.36 + smoothEnergy * 0.26) * visMul).toFixed(3) + ')'
+              ctx.lineWidth = Math.max(0.65, 1.05 * df * lwMul * (dpr * 0.55))
+              ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke()
+            })
+            drawOrbitRing3D(R_T1_OUT, 84, orbRX, orbRY, orbRZ, R, fov, cx, cy, toolRot, function (i, p0, p1, z) {
+              if (frontOnly ? (z > 0.02) : (z <= 0.02)) return
+              if (i % 6 === 5) return
+              var df = clamp((1.8 - z) / 3.1, 0.1, 1)
+              ctx.strokeStyle = 'rgba(' + pal.ring + ',' + Math.min(1, df * (0.3 + smoothEnergy * 0.24) * visMul).toFixed(3) + ')'
+              ctx.lineWidth = Math.max(0.6, 0.85 * df * lwMul * (dpr * 0.55))
+              ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke()
+            })
+
+            // ── 第二排轨道（1.50R~1.66R）：HALOFLUX 四道校准圈 + 180 发丝刻度 + 楔形包络光束 + 飞星 ──
+            var rimSpecs = [
+              [R_W2_IN, 0.48, 1.3, pal.lo, false],
+              [R_W2_IN + 0.045, 0.2, 0.65, pal.ring, true],
+              [R_W2_OUT - 0.045, 0.2, 0.65, pal.ring, true],
+              [R_W2_OUT, 0.54, 1.4, pal.lo, false]
+            ]
+            for (var rsi = 0; rsi < rimSpecs.length; rsi++) {
+              var rs = rimSpecs[rsi]
+              drawOrbitRing3D(rs[0], 96, orbRX, orbRY, orbRZ, R, fov, cx, cy, ringRot, function (i, p0, p1, z) {
+                if (frontOnly ? (z > 0.02) : (z <= 0.02)) return
+                if (rs[4] && i % 8 === 7) return
+                var df = clamp((1.85 - z) / 3.2, 0.12, 1)
+                ctx.strokeStyle = 'rgba(' + rs[3] + ',' + Math.min(1, df * (rs[1] * (0.7 + smoothEnergy * 0.42 + env * 0.2)) * visMul).toFixed(3) + ')'
+                ctx.lineWidth = Math.max(0.6, rs[2] * df * lwMul * (dpr * 0.55))
+                ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke()
+              })
+            }
+            // 180 根双缘发丝刻度毛刺
+            for (var hti = 0; hti < 180; hti++) {
+              var hta = (hti / 180) * TAU + ringRot
+              var hMaj = hti % 6 === 0
+              var hLen = hMaj ? 0.042 : (0.015 + 0.015 * hash(hti))
+              var hp0 = project3D(Math.cos(hta) * R_W2_IN, 0, Math.sin(hta) * R_W2_IN, orbRX, orbRY, orbRZ, R, fov, cx, cy)
+              if (frontOnly ? (hp0.z > 0.02) : (hp0.z <= 0.02)) continue
+              var hp1 = project3D(Math.cos(hta) * (R_W2_IN + hLen), 0, Math.sin(hta) * (R_W2_IN + hLen), orbRX, orbRY, orbRZ, R, fov, cx, cy)
+              var hp2 = project3D(Math.cos(hta) * R_W2_OUT, 0, Math.sin(hta) * R_W2_OUT, orbRX, orbRY, orbRZ, R, fov, cx, cy)
+              var hp3 = project3D(Math.cos(hta) * (R_W2_OUT - hLen), 0, Math.sin(hta) * (R_W2_OUT - hLen), orbRX, orbRY, orbRZ, R, fov, cx, cy)
+              var hdf = clamp((1.9 - hp0.z) / 3.2, 0.18, 1)
+              ctx.strokeStyle = 'rgba(' + (hMaj ? pal.hi : pal.ring) + ',' + Math.min(1, hdf * (hMaj ? 0.72 : 0.36) * visMul).toFixed(3) + ')'
+              ctx.lineWidth = (hMaj ? 1.0 : 0.62) * lwMul * (dpr * 0.55)
+              ctx.beginPath()
+              ctx.moveTo(hp0.x, hp0.y); ctx.lineTo(hp1.x, hp1.y)
+              ctx.moveTo(hp2.x, hp2.y); ctx.lineTo(hp3.x, hp3.y)
+              ctx.stroke()
+            }
+            // 环带夹层纯矢量微数据片段
+            for (var gi2 = 0; gi2 < ringGlyphs.length; gi2++) {
+              var rg = ringGlyphs[gi2], rga = rg.a + ringRot
+              var rgp = project3D(Math.cos(rga) * ((R_W2_IN + R_W2_OUT) * 0.5), 0, Math.sin(rga) * ((R_W2_IN + R_W2_OUT) * 0.5), orbRX, orbRY, orbRZ, R, fov, cx, cy)
+              if (frontOnly ? (rgp.z > 0.02) : (rgp.z <= 0.02)) continue
+              var gdf = clamp((1.9 - rgp.z) / 3.2, 0.12, 1) * (0.35 + rg.flash * 0.65)
+              var gCol = rg.flash > 0.25 ? pal.core0 : pal.ring
+              for (var gb = 0; gb < 3; gb++) {
+                var aSub = rga + (gb - 1) * 0.015
+                var rA2 = R_W2_IN + 0.052, rB2 = rA2 + 0.056 * rg.bars[gb] * (0.75 + 0.25 * Math.sin(T * 2.2 + gi2 + gb))
+                var gpA = project3D(Math.cos(aSub) * rA2, 0, Math.sin(aSub) * rA2, orbRX, orbRY, orbRZ, R, fov, cx, cy)
+                var gpB = project3D(Math.cos(aSub) * rB2, 0, Math.sin(aSub) * rB2, orbRX, orbRY, orbRZ, R, fov, cx, cy)
+                ctx.strokeStyle = 'rgba(' + gCol + ',' + (gdf * 0.55).toFixed(3) + ')'
+                ctx.lineWidth = (rg.kind === 0 ? 1.1 : 0.72) * (dpr * 0.55)
+                ctx.beginPath(); ctx.moveTo(gpA.x, gpA.y); ctx.lineTo(gpB.x, gpB.y); ctx.stroke()
+              }
+            }
+            // HALOFLUX 4 层楔形包络光束簇：静止时保持极柔和微光；运行时非活跃区域静默退潮，仅正在运行的工作区向外发散
+            var idleWedgeFade = hasActiveWs ? Math.max(0, 1 - smoothEnergy * 1.45) : (1 - smoothEnergy * 0.65)
+            if (idleWedgeFade > 0.02) {
+              var beamAmp = 0.26 * idleWedgeFade
+              for (var li = 0; li < wedgeLayers.length; li++) {
+                var Lr = wedgeLayers[li], lRot = ringRot * Lr.rotK + Lr.off
+                for (var wi2 = 0; wi2 < Lr.wedges.length; wi2++) {
+                  var wd = Lr.wedges[wi2]
+                  var span = 0.42 * wd.len * Lr.lenK * beamAmp
+                  if (span < 0.025) continue
+                  var wAl = wd.lum * Lr.lumK * (0.24 + 0.6 * Math.min(1, wd.len * 1.5)) * 0.52 * idleWedgeFade
+                  var wCol = wd.tint === 1 ? pal.ring : wd.tint === 2 ? pal.lo : pal.hi
+                  for (var k = 0; k < wd.n; k++) {
+                    var angW = wd.a0 + (k + 0.5) * wd.step + lRot
+                    var pA = project3D(Math.cos(angW) * (R_W2_OUT + 0.01), 0, Math.sin(angW) * (R_W2_OUT + 0.01), orbRX, orbRY, orbRZ, R, fov, cx, cy)
+                    if (frontOnly ? (pA.z > 0.02) : (pA.z <= 0.02)) continue
+                    var edge = Math.sin(Math.PI * (k + 0.5) / wd.n)
+                    var eb = edge < 0.38 ? 0 : edge < 0.72 ? 1 : 2
+                    var lTot = span * wd.prof[k] * (0.5 + 0.5 * Math.sqrt(edge)) * (0.92 + 0.08 * Math.sin(T * wd.pf[k] * 0.7 + wd.pp[k]))
+                    var lSol = lTot * Lr.solidK
+                    var pB = project3D(Math.cos(angW) * (R_W2_OUT + 0.01 + lSol), 0, Math.sin(angW) * (R_W2_OUT + 0.01 + lSol), orbRX, orbRY, orbRZ, R, fov, cx, cy)
+                    var wbDf = clamp((1.95 - pA.z) / 3.3, 0.1, 1)
+                    ctx.strokeStyle = 'rgba(' + wCol + ',' + (wAl * EDGE_A[eb] * wbDf).toFixed(3) + ')'
+                    ctx.lineWidth = Math.max(0.5, Lr.lw * wbDf * (dpr * 0.5))
+                    ctx.beginPath(); ctx.moveTo(pA.x, pA.y); ctx.lineTo(pB.x, pB.y); ctx.stroke()
+                  }
+                }
+              }
+            }
+            // 环外飞星射线：运行时仅允许落在运行工作区弧段内的飞星向外发散
+            for (var fli = 0; fli < flyers.length; fli++) {
+              var fl = flyers[fli]
+              var flGate = hasActiveWs
+                ? (angleInActiveWs(fl.a) > 0 ? 1 : Math.max(0, 1 - smoothEnergy * 1.6))
+                : (fl.burst ? smoothEnergy : Math.max(0.15, 1 - smoothEnergy * 0.8))
+              if (flGate <= 0.02) continue
+              var fa = fl.a + ringRot
+              var fr0 = Math.max(R_W2_OUT + 0.01, fl.r + 0.16 - fl.len), fr1 = fl.r + 0.16
+              var fp0 = project3D(Math.cos(fa) * fr0, 0, Math.sin(fa) * fr0, orbRX, orbRY, orbRZ, R, fov, cx, cy)
+              if (frontOnly ? (fp0.z > 0.02) : (fp0.z <= 0.02)) continue
+              var fp1 = project3D(Math.cos(fa) * fr1, 0, Math.sin(fa) * fr1, orbRX, orbRY, orbRZ, R, fov, cx, cy)
+              var fdf = clamp((2.0 - fp0.z) / 3.4, 0.1, 1)
+              ctx.strokeStyle = 'rgba(' + (fl.tint ? pal.ring : pal.core0) + ',' + (fdf * (fl.burst ? 0.54 : 0.18) * (0.45 + smoothEnergy * 0.65) * flGate).toFixed(3) + ')'
+              ctx.lineWidth = (fl.burst ? 1.05 : 0.6) * (dpr * 0.55)
+              ctx.beginPath(); ctx.moveTo(fp0.x, fp0.y); ctx.lineTo(fp1.x, fp1.y); ctx.stroke()
+            }
+
+            // ── 第一排轨道（1.24R~1.36R）：宿主全部已注册工具 + 实时调用工具（乐谱节拍弧段） ──
+            var toolMidR = (R_T1_IN + R_T1_OUT) * 0.5
+            var tCount = Math.max(1, toolList.length)
+            var tSlotSpan = TAU / tCount
+            var tGap = Math.min(0.028, tSlotSpan * (tCount > 24 ? 0.14 : 0.18))
+            for (var ti3 = 0; ti3 < toolList.length; ti3++) {
+              var tl = toolList[ti3]
+              var taCenter = (ti3 + 0.5) * tSlotSpan + toolRot + 0.25
+              var ta0 = taCenter - tSlotSpan * 0.5 + tGap * 0.5
+              var ta1 = taCenter + tSlotSpan * 0.5 - tGap * 0.5
+              var tp = project3D(Math.cos(taCenter) * toolMidR, 0, Math.sin(taCenter) * toolMidR, orbRX, orbRY, orbRZ, R, fov, cx, cy)
+              if (frontOnly ? (tp.z > 0.02) : (tp.z <= 0.02)) continue
+              var tdf = clamp((1.88 - tp.z) / 3.1, 0.2, 1)
+              var tRgb = tl.warn ? '251,191,36' : tl.active ? pal.active : pal.ring
+              var tKey = 'tool:' + ti3 + ':' + tl.label
+              var isHovT = hoveredKey === tKey
+              var tLit = !!(tl.active || tl.warn || isHovT)
+              // 乐谱小节弧段底色 + 边界框（透明模式大幅提亮；活跃调用工具整段高能发光）
+              drawArcBand3D(
+                R_T1_IN + 0.008, R_T1_OUT - 0.008, ta0, ta1, tCount > 24 ? 4 : 6,
+                orbRX, orbRY, orbRZ, R, fov, cx, cy,
+                'rgba(' + tRgb + ',' + Math.min(0.85, tdf * (tLit ? (0.48 + breathVal * 0.22) : 0.13) * visMul).toFixed(3) + ')',
+                'rgba(' + (tLit ? pal.core0 : tRgb) + ',' + Math.min(1, tdf * (tLit ? 0.98 : 0.44) * visMul).toFixed(3) + ')',
+                (tLit ? 1.55 : 0.78) * lwMul * (dpr * 0.55)
+              )
+              // 乐谱内部节拍音符竖条（工具数量多时自动精简密度，保持通透）
+              var tNotes = tCount > 28 ? 2 : tCount > 16 ? 3 : 4
+              for (var tn = 0; tn < tNotes; tn++) {
+                var na = ta0 + (ta1 - ta0) * ((tn + 0.5) / tNotes)
+                var nSeed = hash(ti3 * 13 + tn * 7)
+                var nAmp = tLit ? (0.45 + 0.55 * Math.abs(Math.sin(wsWavePhase * (0.9 + nSeed * 0.55) + ti3 + tn))) : (0.3 + 0.55 * nSeed)
+                var nr0 = R_T1_IN + 0.018
+                var nr1 = nr0 + (R_T1_OUT - R_T1_IN - 0.036) * nAmp
+                var np0 = project3D(Math.cos(na) * nr0, 0, Math.sin(na) * nr0, orbRX, orbRY, orbRZ, R, fov, cx, cy)
+                var np1 = project3D(Math.cos(na) * nr1, 0, Math.sin(na) * nr1, orbRX, orbRY, orbRZ, R, fov, cx, cy)
+                ctx.strokeStyle = 'rgba(' + (tLit ? pal.core0 : tRgb) + ',' + Math.min(1, tdf * (tLit ? 1.0 : 0.62) * visMul).toFixed(3) + ')'
+                ctx.lineWidth = (tLit ? 1.8 : 0.95) * lwMul * (dpr * 0.55)
+                ctx.beginPath(); ctx.moveTo(np0.x, np0.y); ctx.lineTo(np1.x, np1.y); ctx.stroke()
+              }
+              // 活跃工具触发光效：高亮外沿弧 + 节点光晕 + 向球心发射双层能量束 + 流动光点
+              if (tl.active || tl.warn) {
+                drawArcStroke3D(R_T1_OUT + 0.008, ta0, ta1, 5, orbRX, orbRY, orbRZ, R, fov, cx, cy, 'rgba(' + pal.core0 + ',' + Math.min(1, tdf * 0.96).toFixed(3) + ')', 2.1 * lwMul * (dpr * 0.55))
+                drawGlowDot(tp.x, tp.y, Math.max(16, R * 0.11), tRgb, Math.min(1, tdf * (0.88 + breathVal * 0.12)))
+                ctx.strokeStyle = 'rgba(' + tRgb + ',' + Math.min(0.92, tdf * (0.55 + breathVal * 0.35) * visMul).toFixed(3) + ')'
+                ctx.lineWidth = 1.65 * lwMul * (dpr * 0.55)
+                ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(tp.x, tp.y); ctx.stroke()
+                ctx.strokeStyle = 'rgba(' + pal.core0 + ',' + Math.min(0.88, tdf * 0.65).toFixed(3) + ')'
+                ctx.lineWidth = 0.85 * (dpr * 0.55)
+                ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(tp.x, tp.y); ctx.stroke()
+                for (var tpi = 0; tpi < 3; tpi++) {
+                  var tu = (memFlowPhase * 1.15 + ti3 * 0.23 + tpi / 3) % 1
+                  var tpx = cx + (tp.x - cx) * tu, tpy = cy + (tp.y - cy) * tu
+                  drawGlowDot(tpx, tpy, 5.5 * (dpr * 0.55), tRgb, Math.sin(tu * Math.PI) * tdf * 0.95)
+                  ctx.fillStyle = 'rgba(' + pal.core0 + ',' + (Math.sin(tu * Math.PI) * tdf).toFixed(3) + ')'
+                  ctx.beginPath(); ctx.arc(tpx, tpy, 1.8 * (dpr * 0.55), 0, TAU); ctx.fill()
+                }
+              }
+              hitZones.push({ kind: 'tool', x: tp.x, y: tp.y, r: Math.max(12, R * (tCount > 24 ? 0.065 : 0.09)), sid: tl.sid || '', wsId: '', label: tl.label || '', key: tKey })
+              if (isHovT) {
+                hoverTagDraw = { x: tp.x, y: tp.y, text: (tl.warn ? '⚠ ' : tl.active ? '⚡ ' : '⚙ ') + tl.label, rgb: tRgb }
+              } else if (prefLabels && (tl.active || tl.warn)) {
+                ctx.save(); ctx.globalCompositeOperation = 'source-over'
+                drawPillTag(tp.x, tp.y, (tl.warn ? '⚠ ' : '⚡ ') + tl.label, tRgb, true, dpr)
+                ctx.restore()
+              }
+            }
+
+            // ── 二轨（1.50R~1.66R）：全部可运行工作区 = HALOFLUX 弧形区域 + 外围无连线对话星光点 ──
+            var wsMidR = (R_W2_IN + R_W2_OUT) * 0.5
+            var wCount = Math.max(1, wsList.length)
+            var wSlotSpan = TAU / wCount
+            var wGap = Math.min(0.036, wSlotSpan * 0.16)
+            for (var wi = 0; wi < wsList.length; wi++) {
+              var ws = wsList[wi]
+              var waCenter = (wi + 0.5) * wSlotSpan + ringRot + 0.15
+              var wa0 = waCenter - wSlotSpan * 0.5 + wGap * 0.5
+              var wa1 = waCenter + wSlotSpan * 0.5 - wGap * 0.5
+              var wp = project3D(Math.cos(waCenter) * wsMidR, 0, Math.sin(waCenter) * wsMidR, orbRX, orbRY, orbRZ, R, fov, cx, cy)
+              if (frontOnly ? (wp.z > 0.02) : (wp.z <= 0.02)) continue
+              var wdf = clamp((1.95 - wp.z) / 3.2, 0.22, 1)
+              var wRgb = ws.active ? pal.active : pal.ring
+              var wKey = 'ws:' + (ws.wsId || ws.sid || wi)
+              var isHovW = hoveredKey === wKey
+              var wLit = !!(ws.active || isHovW)
+              var chats = Array.isArray(ws.sessions) ? ws.sessions : []
+
+              // 工作区整段弧形区域（HALOFLUX 分段轨道槽，同步透明提亮系数）
+              drawArcBand3D(
+                R_W2_IN + 0.012, R_W2_OUT - 0.012, wa0, wa1, 7,
+                orbRX, orbRY, orbRZ, R, fov, cx, cy,
+                'rgba(' + wRgb + ',' + Math.min(0.75, wdf * (wLit ? (0.34 + breathVal * 0.16) : 0.11) * visMul).toFixed(3) + ')',
+                'rgba(' + wRgb + ',' + Math.min(1, wdf * (wLit ? 0.95 : 0.42) * visMul).toFixed(3) + ')',
+                (wLit ? 1.4 : 0.85) * lwMul * (dpr * 0.55)
+              )
+              // 弧段中线乐谱波形线（工作区内在轨道上流动的五线谱式光纹）
+              var scoreSteps = 6
+              ctx.beginPath()
+              for (var siW = 0; siW <= scoreSteps; siW++) {
+                var saW = wa0 + (wa1 - wa0) * (siW / scoreSteps)
+                var sAmp = (ws.active ? 0.032 : 0.015) * Math.sin(siW * 1.9 + wsWavePhase * (ws.active ? 1.25 : 0.72) + wi)
+                var spW = project3D(Math.cos(saW) * (wsMidR + sAmp), 0, Math.sin(saW) * (wsMidR + sAmp), orbRX, orbRY, orbRZ, R, fov, cx, cy)
+                if (siW === 0) ctx.moveTo(spW.x, spW.y); else ctx.lineTo(spW.x, spW.y)
+              }
+              ctx.strokeStyle = 'rgba(' + (wLit ? pal.core0 : wRgb) + ',' + Math.min(1, wdf * (wLit ? 0.96 : 0.56) * visMul).toFixed(3) + ')'
+              ctx.lineWidth = (wLit ? 1.35 : 0.88) * lwMul * (dpr * 0.55)
+              ctx.stroke()
+
+              // 运行中工作区：外沿加粗高亮弧线 + 直连球心能量束 + 专属外射全息光束扇（仅在运行工作区向外发散）
+              if (ws.active) {
+                drawArcStroke3D(R_W2_OUT + 0.008, wa0, wa1, 6, orbRX, orbRY, orbRZ, R, fov, cx, cy, 'rgba(' + pal.core0 + ',' + (wdf * 0.92).toFixed(3) + ')', 2.0 * (dpr * 0.55))
+                ctx.strokeStyle = 'rgba(' + pal.active + ',' + (wdf * (0.34 + breathVal * 0.32)).toFixed(3) + ')'
+                ctx.lineWidth = 1.05 * (dpr * 0.55)
+                ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(wp.x, wp.y); ctx.stroke()
+                var radPow = Math.max(0.18, smoothEnergy)
+                var fanRays = Math.max(12, Math.min(26, Math.round((wa1 - wa0) * 34)))
+                for (var frI = 0; frI < fanRays; frI++) {
+                  var ft = (frI + 0.5) / fanRays
+                  var fang = wa0 + (wa1 - wa0) * ft
+                  var fEdge = Math.sin(Math.PI * ft)
+                  var fSeed = hash(wi * 31 + frI * 11)
+                  var fWave = 0.68 + 0.32 * Math.sin(fanPhase * (2.1 + fSeed * 1.1) + frI * 0.9 + wi)
+                  var fLenTot = (0.12 + 0.38 * radPow + 0.1 * breathVal * radPow + 0.06 * env) * (0.45 + 0.55 * fSeed) * (0.4 + 0.6 * Math.sqrt(fEdge)) * fWave
+                  var fLenSol = fLenTot * 0.56
+                  var fpA = project3D(Math.cos(fang) * (R_W2_OUT + 0.012), 0, Math.sin(fang) * (R_W2_OUT + 0.012), orbRX, orbRY, orbRZ, R, fov, cx, cy)
+                  var fpB = project3D(Math.cos(fang) * (R_W2_OUT + 0.012 + fLenSol), 0, Math.sin(fang) * (R_W2_OUT + 0.012 + fLenSol), orbRX, orbRY, orbRZ, R, fov, cx, cy)
+                  var fAl = wdf * (0.28 + 0.56 * radPow) * (0.35 + 0.65 * fEdge)
+                  var fCol = (frI % 3 === 0) ? pal.core0 : (frI % 2 === 0 ? pal.active : pal.hi)
+                  ctx.strokeStyle = 'rgba(' + fCol + ',' + fAl.toFixed(3) + ')'
+                  ctx.lineWidth = Math.max(0.6, (0.75 + 0.65 * fEdge) * (dpr * 0.5))
+                  ctx.beginPath(); ctx.moveTo(fpA.x, fpA.y); ctx.lineTo(fpB.x, fpB.y); ctx.stroke()
+                  if (fLenTot - fLenSol > 0.03) {
+                    var fPh = (fanPhase * (0.85 + 0.45 * fSeed) + fSeed) % 1
+                    var fd0 = fLenSol + (fLenTot - fLenSol) * fPh
+                    var fd1 = Math.min(fLenTot, fd0 + 0.065)
+                    var fpd0 = project3D(Math.cos(fang) * (R_W2_OUT + 0.012 + fd0), 0, Math.sin(fang) * (R_W2_OUT + 0.012 + fd0), orbRX, orbRY, orbRZ, R, fov, cx, cy)
+                    var fpd1 = project3D(Math.cos(fang) * (R_W2_OUT + 0.012 + fd1), 0, Math.sin(fang) * (R_W2_OUT + 0.012 + fd1), orbRX, orbRY, orbRZ, R, fov, cx, cy)
+                    ctx.strokeStyle = 'rgba(' + pal.core0 + ',' + (fAl * 0.88).toFixed(3) + ')'
+                    ctx.beginPath(); ctx.moveTo(fpd0.x, fpd0.y); ctx.lineTo(fpd1.x, fpd1.y); ctx.stroke()
+                    if ((frI + (fanPhase * 4 | 0)) % 3 === 0) {
+                      var fTip = project3D(Math.cos(fang) * (R_W2_OUT + 0.012 + fLenTot), 0, Math.sin(fang) * (R_W2_OUT + 0.012 + fLenTot), orbRX, orbRY, orbRZ, R, fov, cx, cy)
+                      ctx.fillStyle = 'rgba(' + pal.core0 + ',' + (fAl * 0.94).toFixed(3) + ')'
+                      ctx.fillRect(fTip.x - 0.9 * (dpr * 0.5), fTip.y - 0.9 * (dpr * 0.5), 1.8 * (dpr * 0.5), 1.8 * (dpr * 0.5))
+                    }
+                  }
+                }
+              }
+              // 工作区整段弧放置 3 个命中采样点，左/右键点弧段任意位置都能稳定选中该工作区
+              var wsHitR = Math.max(18, R * 0.11)
+              var wsSpan = wa1 - wa0
+              var wsSampleAs = [wa0 + wsSpan * 0.25, waCenter, wa1 - wsSpan * 0.25]
+              for (var hsi = 0; hsi < wsSampleAs.length; hsi++) {
+                var hsp = hsi === 1 ? wp : project3D(Math.cos(wsSampleAs[hsi]) * wsMidR, 0, Math.sin(wsSampleAs[hsi]) * wsMidR, orbRX, orbRY, orbRZ, R, fov, cx, cy)
+                hitZones.push({ kind: 'ws', x: hsp.x, y: hsp.y, r: wsHitR, sid: '', wsId: ws.wsId || '', label: ws.label || '', key: wKey })
+              }
+
+              // 对话框 = 悬浮于所属工作区弧段外缘的星光点（无连线，微光晕 + 锋利白芯，运行中呼吸脉冲）
+              if (chats.length) {
+                var cSpan = (wa1 - wa0) / chats.length
+                for (var ci2 = 0; ci2 < chats.length; ci2++) {
+                  var ch = chats[ci2]
+                  var caMid = wa0 + (ci2 + 0.5) * cSpan
+                  var cRad = 1.73 + (ci2 % 2) * 0.042
+                  var cp = project3D(Math.cos(caMid) * cRad, (ci2 % 2 === 0 ? 0.032 : -0.032), Math.sin(caMid) * cRad, orbRX, orbRY, orbRZ, R, fov, cx, cy)
+                  var cRgb = ch.active ? pal.active : pal.ring
+                  var cKey = 'chat:' + ch.sid
+                  var isHovC = hoveredKey === cKey
+                  var cLit = !!(ch.active || isHovC)
+                  var cTwinkle = 0.8 + 0.2 * Math.sin(T * 1.35 + wi * 3 + ci2 * 1.7)
+                  var cr2 = (ch.active ? 3.4 : isHovC ? 3.2 : 2.0) * cp.p * (dpr * 0.55)
+                  // 星芒柔和光晕（复用预缓存 sprite）
+                  var cHalo = cr2 * (cLit ? 4.4 : 3.2)
+                  drawGlowDot(cp.x, cp.y, cHalo, cRgb, wdf * (cLit ? 0.95 : 0.68) * cTwinkle)
+                  // 中心锋利星核白点
+                  ctx.fillStyle = 'rgba(248,252,255,' + Math.min(1, wdf * (cLit ? 1 : 0.85) * cTwinkle).toFixed(3) + ')'
+                  ctx.beginPath(); ctx.arc(cp.x, cp.y, Math.max(1.0, cr2 * 0.58), 0, TAU); ctx.fill()
+                  if (ch.active) {
+                    ctx.strokeStyle = 'rgba(' + pal.core0 + ',' + (wdf * (0.45 + breathVal * 0.45)).toFixed(3) + ')'
+                    ctx.lineWidth = 0.9 * (dpr * 0.55)
+                    ctx.beginPath(); ctx.arc(cp.x, cp.y, cr2 * (1.7 + breathVal * 0.45), 0, TAU); ctx.stroke()
+                  }
+                  hitZones.push({ kind: 'chat', x: cp.x, y: cp.y, r: Math.max(15, cr2 * 4.8), sid: ch.sid, wsId: ws.wsId || '', label: ch.label || '', key: cKey })
+                  if (isHovC) {
+                    hoverTagDraw = { x: cp.x, y: cp.y, text: '✦ ' + ch.label + '（' + ws.label + '）', rgb: cRgb }
+                  } else if (prefAllWsChats && (frontOnly || ch.active)) {
+                    allWsChatTags.push({ x: cp.x, y: cp.y, z: cp.z, text: '✦ ' + ch.label, rgb: cRgb, active: !!ch.active, isChat: true })
+                  }
+                }
+              }
+
+              if (isHovW) {
+                hoverTagDraw = { x: wp.x, y: wp.y, text: (ws.active ? '▌ ' : '▭ ') + ws.label + (chats.length ? ' · ' + chats.length + ' 对话' : ''), rgb: wRgb, fontScale: 1.42 }
+              } else if (prefAllWsChats && (frontOnly || ws.active)) {
+                allWsChatTags.push({ x: wp.x, y: wp.y, z: wp.z, text: (ws.active ? '▌ ' : '') + ws.label, rgb: wRgb, active: !!ws.active, isChat: false, fontScale: 1.42 })
+              } else if (!prefAllWsChats && prefLabels && ws.active) {
+                ctx.save(); ctx.globalCompositeOperation = 'source-over'
+                drawPillTag(wp.x, wp.y, '▌ ' + ws.label, wRgb, true, dpr, false, 1.45)
+                ctx.restore()
+              } else if (!prefAllWsChats && prefLabels && frontOnly && wsList.length <= 12 && wi % 2 === 0) {
+                ctx.save(); ctx.globalCompositeOperation = 'source-over'
+                drawPillTag(wp.x, wp.y, ws.label, wRgb, false, dpr, false, 1.38)
+                ctx.restore()
+              }
+            }
+            ctx.restore()
+          }
+          drawOuterOrbits(false)
+
+          // ── B. 计算所有 3D 顶点当前有机位移与透视投影（通过 3×3 轨迹球矩阵实现全方向上下左右平滑旋转） ──
+          var mCore = matMul(viewMat, coreMat)
+          var proj = new Array(N)
+          for (var vi = 0; vi < N; vi++) {
+            var v = verts[vi]
+            // 运行态明显动态呼吸胀缩（+9.5% 球壳起伏 + 独立累计相位有机起伏，无高频猛抖）
+            var dispScale = 0.4 + smoothEnergy * 0.78 + breathVal * 0.38 * smoothEnergy
+            var disp = 1.0 + Math.sin(vertPhase * v.f1 + v.ph1) * v.amp * dispScale
+              + Math.cos(vertPhase * v.f2 * 0.75 + v.ph2) * (v.amp * 0.32 * dispScale)
+              + breathVal * 0.095 * smoothEnergy
+            var x0 = v.ux * disp, y0 = v.uy * disp, z0 = v.uz * disp
+            var x1 = mCore[0] * x0 + mCore[1] * y0 + mCore[2] * z0
+            var y2 = mCore[3] * x0 + mCore[4] * y0 + mCore[5] * z0
+            var z2 = mCore[6] * x0 + mCore[7] * y0 + mCore[8] * z0
+            var p = fov / Math.max(0.8, fov + z2)
+            proj[vi] = { x: cx + x1 * R * p, y: cy + y2 * R * p, z: z2, p: p, ny: y2, v: v }
+          }
+
+          // ── C. 背面晶格连边 ──
+          ctx.save()
+          ctx.globalCompositeOperation = 'lighter'
+          ctx.lineCap = 'round'
+          for (var ei = 0; ei < edges.length; ei++) {
+            var ed = edges[ei], pa = proj[ed[0]], pb = proj[ed[1]], mz = (pa.z + pb.z) * 0.5
+            if (mz < 0.05) continue
+            var alphaBack = Math.min(0.82, clamp((1.25 - mz) / 1.5, 0.12, 0.55) * (0.34 + smoothEnergy * 0.12) * visMul)
+            var colBack = ((pa.ny + pb.ny) * 0.5 > 0.25) ? pal.lo : pal.line
+            ctx.strokeStyle = 'rgba(' + colBack + ',' + alphaBack.toFixed(3) + ')'
+            ctx.lineWidth = Math.max(0.65, 0.85 * lwMul * dpr * 0.6)
+            ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke()
+          }
+          ctx.restore()
+
+          // ── C2. 记忆壳内部：核内技能轨道后半环（位于记忆晶格背面之内、球心核之后） ──
+          drawInnerSkillOrbit(false)
+
+          // ── D. 柔和通透的体积发光核心（运行时随呼吸饱满胀缩，峰值柔和不过曝） ──
+          var coreScale = 0.42 + idleBreath * 0.035 * (1 - smoothEnergy) + breathVal * 0.22 * smoothEnergy + doneBloom * 0.1
+          var coreR = R * coreScale
+          var coreG = ctx.createRadialGradient(cx, cy, 0, cx, cy, coreR)
+          coreG.addColorStop(0.00, 'rgba(' + pal.core0 + ',' + Math.min(0.92, (0.62 + breathVal * 0.18 * smoothEnergy) * prefCore).toFixed(3) + ')')
+          coreG.addColorStop(0.24, 'rgba(' + pal.core1 + ',' + Math.min(0.88, (0.38 + breathVal * 0.2 * smoothEnergy) * prefCore).toFixed(3) + ')')
+          coreG.addColorStop(0.54, 'rgba(' + pal.core2 + ',' + Math.min(0.62, (0.15 + breathVal * 0.14 * smoothEnergy) * prefCore).toFixed(3) + ')')
+          coreG.addColorStop(0.84, 'rgba(' + pal.core2 + ',' + Math.min(0.18, 0.03 * prefCore).toFixed(3) + ')')
+          coreG.addColorStop(1.00, 'rgba(0,0,0,0)')
+          ctx.fillStyle = coreG
+          ctx.beginPath(); ctx.arc(cx, cy, coreR, 0, TAU); ctx.fill()
+
+          // ── D1b. 记忆壳内部：核内技能轨道前半环（环绕发光核心、仍被 1.0R 记忆晶格外壳包裹） ──
+          drawInnerSkillOrbit(true)
+
+          // ── D2. 球心星尘浮游点与前景晶格叠加层（已移除中心扩散涟漪圆环） ──
+          ctx.save()
+          ctx.globalCompositeOperation = 'lighter'
+
+          // 球心星尘浮游点
+          for (var di2 = 0; di2 < innerDust.length; di2++) {
+            var du = innerDust[di2]
+            var dx1 = mCore[0] * du.x + mCore[1] * du.y + mCore[2] * du.z
+            var dy2 = mCore[3] * du.x + mCore[4] * du.y + mCore[5] * du.z
+            var dz2 = mCore[6] * du.x + mCore[7] * du.y + mCore[8] * du.z
+            var dp = fov / Math.max(0.8, fov + dz2)
+            var da = clamp((1.1 - dz2) / 2.2, 0.15, 0.85) * (0.55 + 0.45 * Math.sin(T * 1.8 + du.ph))
+            ctx.fillStyle = 'rgba(' + pal.core0 + ',' + da.toFixed(3) + ')'
+            ctx.beginPath(); ctx.arc(cx + dx1 * R * dp, cy + dy2 * R * dp, du.s * dp * (dpr * 0.55), 0, TAU); ctx.fill()
+          }
+
+          // ── E. 半透明晶格三角薄面 ──
+          for (var ti2 = 0; ti2 < tris.length; ti2++) {
+            var tr = tris[ti2], p0 = proj[tr[0]], p1 = proj[tr[1]], p2 = proj[tr[2]]
+            var tz = (p0.z + p1.z + p2.z) / 3
+            if (tz > 0.25) continue
+            var mx = (p0.x + p1.x + p2.x) / 3 - cx, my = (p0.y + p1.y + p2.y) / 3 - cy
+            var radial = clamp(Math.hypot(mx, my) / R, 0, 1.15)
+            var tAlpha = Math.min(0.24, Math.pow(radial, 1.6) * clamp((0.6 - tz) / 1.6, 0.12, 1) * (0.075 + breathVal * 0.03 * smoothEnergy) * visMul)
+            if (tAlpha < 0.006) continue
+            ctx.fillStyle = 'rgba(' + ((my > R * 0.22) ? pal.lo : pal.line) + ',' + tAlpha.toFixed(3) + ')'
+            ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.closePath(); ctx.fill()
+          }
+
+          // ── F. 前景锐利晶格连线（仅保留真实活跃记忆向球心输送的光点流，已移除随机网格脉冲） ──
+          for (var ei2 = 0; ei2 < edges.length; ei2++) {
+            var ed2 = edges[ei2], pa2 = proj[ed2[0]], pb2 = proj[ed2[1]], mz2 = (pa2.z + pb2.z) * 0.5
+            if (mz2 > 0.05) continue
+            var emx = (pa2.x + pb2.x) * 0.5 - cx, emy = (pa2.y + pb2.y) * 0.5 - cy
+            var radF = clamp(Math.hypot(emx, emy) / R, 0.25, 1.15)
+            var df2 = clamp((0.85 - mz2) / 1.85, 0.15, 1) * (0.28 + 0.72 * Math.pow(radF, 1.35))
+            ctx.strokeStyle = 'rgba(' + (((pa2.ny + pb2.ny) * 0.5 > 0.22) ? pal.lo : pal.line) + ',' + Math.min(1, df2 * (0.58 + breathVal * 0.22 * smoothEnergy) * visMul).toFixed(3) + ')'
+            ctx.lineWidth = Math.max(0.82, 1.12 * df2 * lwMul * (dpr * 0.55))
+            ctx.beginPath(); ctx.moveTo(pa2.x, pa2.y); ctx.lineTo(pb2.x, pb2.y); ctx.stroke()
+          }
+
+          // ── G. 星光顶点（静止时柔和微闪，运行时呼吸同步提亮） ──
+          for (var pi2 = 0; pi2 < N; pi2++) {
+            var pt = proj[pi2]
+            var radP = clamp(Math.hypot(pt.x - cx, pt.y - cy) / R, 0.15, 1.2)
+            var twinkle = 0.72 + 0.28 * Math.sin(T * pt.v.twSp + pt.v.twPh)
+            var pdf = clamp((1.1 - pt.z) / 2.1, 0.12, 1) * (0.3 + 0.7 * Math.pow(radP, 1.15)) * twinkle
+            var glowCol = (pt.ny > 0.22) ? pal.lo : pal.hi
+            var sz = pt.v.size * pt.p * (dpr * 0.62) * (1 + breathVal * 0.22 * smoothEnergy)
+            var haloR = sz * 4.2
+            drawGlowDot(pt.x, pt.y, haloR, glowCol, Math.min(1, pdf * pt.v.bright * 0.92 * visMul))
+            ctx.fillStyle = 'rgba(' + pal.core0 + ',' + Math.min(1, pdf * pt.v.bright * 1.3 * visMul).toFixed(3) + ')'
+            ctx.beginPath(); ctx.arc(pt.x, pt.y, Math.max(0.95, sz * 0.7), 0, TAU); ctx.fill()
+          }
+          ctx.restore()
+
+          // ── G2. 中枢球包裹节点：记忆点与光点流颜色完全跟随当前中枢主题；全部活跃注入记忆均显示记忆名称 ──
+          var activeMemTags = []
+          if (memList.length) {
+            ctx.save()
+            ctx.globalCompositeOperation = 'lighter'
+            var mStep = Math.max(1, Math.floor(N / Math.min(N, memList.length)))
+            for (var mi3 = 0; mi3 < memList.length && mi3 * mStep < N; mi3++) {
+              var mm3 = memList[mi3]
+              var mp3 = proj[(mi3 * mStep + 3) % N]
+              var mdf3 = clamp((1.15 - mp3.z) / 2.2, 0.22, 1)
+              var mKey3 = 'mem:' + mi3 + ':' + mm3.label
+              var isHovM3 = hoveredKey === mKey3
+              var mRgb = (mm3.active || isHovM3) ? pal.active : pal.mem
+              var mr3 = (mm3.active ? 4.2 : isHovM3 ? 3.9 : 2.6) * mp3.p * (dpr * 0.55)
+              // 会话运行时：发亮记忆节点向中枢球心持续输送柔波光点流（颜色跟随当前贾维斯主题）
+              if (mm3.active && smoothEnergy > 0.06) {
+                var mdx = cx - mp3.x, mdy = cy - mp3.y
+                var mDist = Math.hypot(mdx, mdy)
+                if (mDist > R * 0.12) {
+                  var mnx = -mdy / mDist, mny = mdx / mDist
+                  ctx.strokeStyle = 'rgba(' + pal.active + ',' + Math.min(0.65, 0.18 * smoothEnergy * mdf3 * visMul).toFixed(3) + ')'
+                  ctx.lineWidth = 0.85 * lwMul * (dpr * 0.55)
+                  ctx.beginPath(); ctx.moveTo(mp3.x, mp3.y); ctx.lineTo(cx, cy); ctx.stroke()
+                  var ptsPerMem = 6
+                  for (var spIdx = 0; spIdx < ptsPerMem; spIdx++) {
+                    var mSeed = memStreamSeeds[(mi3 * ptsPerMem + spIdx) % memStreamSeeds.length]
+                    var uM = (mSeed.ph + memFlowPhase * mSeed.sp) % 1
+                    var envM = Math.sin(uM * Math.PI)
+                    var swayM = Math.sin(uM * Math.PI * 2.2 + memFlowPhase * 2.4 + mSeed.off * 3.1) * envM * Math.min(mDist * 0.14, R * 0.075) * mSeed.off
+                    var sxM = mp3.x + mdx * uM + mnx * swayM
+                    var syM = mp3.y + mdy * uM + mny * swayM
+                    var pSzM = Math.max(0.95, mSeed.sz * (0.68 + 0.45 * envM) * (dpr * 0.55))
+                    var pAlM = Math.min(1, envM * smoothEnergy * mdf3 * visMul)
+                    drawGlowDot(sxM, syM, pSzM * 3.8, pal.active, pAlM * 0.82)
+                    ctx.fillStyle = 'rgba(' + pal.core0 + ',' + Math.min(1, pAlM * 0.98).toFixed(3) + ')'
+                    ctx.beginPath(); ctx.arc(sxM, syM, pSzM, 0, TAU); ctx.fill()
+                  }
+                }
+              }
+              drawGlowDot(mp3.x, mp3.y, mr3 * 4.0, mRgb, Math.min(1, mdf3 * (mm3.active || isHovM3 ? 0.98 : 0.7) * visMul))
+              ctx.fillStyle = 'rgba(' + pal.core0 + ',' + Math.min(1, mdf3 * visMul).toFixed(3) + ')'
+              ctx.beginPath(); ctx.arc(mp3.x, mp3.y, Math.max(1.35, mr3 * 0.55), 0, TAU); ctx.fill()
+              if (mm3.active) {
+                ctx.strokeStyle = 'rgba(' + pal.hi + ',' + Math.min(1, mdf3 * (0.5 + breathVal * 0.45) * visMul).toFixed(3) + ')'
+                ctx.lineWidth = 1.0 * lwMul * (dpr * 0.55)
+                ctx.beginPath(); ctx.arc(mp3.x, mp3.y, mr3 * (1.65 + breathVal * 0.4), 0, TAU); ctx.stroke()
+              }
+              if (mp3.z < 0.35) {
+                hitZones.push({ kind: 'mem', x: mp3.x, y: mp3.y, r: Math.max(15, mr3 * 4.2), sid: '', wsId: '', memPath: mm3.rawPath || mm3.path || '', label: mm3.label || '', key: mKey3 })
+              }
+              if (isHovM3) {
+                hoverTagDraw = { x: mp3.x, y: mp3.y, text: '◈ ' + (mm3.label || '记忆'), rgb: mRgb }
+              } else if (prefLabels && mm3.active && activeMemTags.length < 8) {
+                activeMemTags.push({ x: mp3.x, y: mp3.y, z: mp3.z, text: '◈ ' + (mm3.label || '记忆'), rgb: pal.active })
+              }
+            }
+            ctx.restore()
+          }
+
+          // ── H. 贴身极简校准双细环（已去除紧贴球壳的放射短竖线，画面更通透） ──
+          var rRing1 = R * (1.07 + breathVal * 0.03 * smoothEnergy)
+          var rRing2 = R * 1.155
+          ctx.strokeStyle = 'rgba(' + pal.ring + ',' + Math.min(0.85, (0.24 + breathVal * 0.2 * smoothEnergy) * visMul).toFixed(3) + ')'
+          ctx.lineWidth = Math.max(0.8, 0.9 * lwMul * (dpr * 0.55))
+          ctx.beginPath(); ctx.arc(cx, cy, rRing1, 0, TAU); ctx.stroke()
+
+          ctx.save(); ctx.translate(cx, cy); ctx.rotate(innerRingRot)
+          ctx.strokeStyle = 'rgba(' + pal.ring + ',' + Math.min(0.65, 0.18 * visMul).toFixed(3) + ')'
+          ctx.lineWidth = Math.max(0.65, 0.75 * lwMul * (dpr * 0.55))
+          ctx.setLineDash([2.2 * dpr * 0.5, 4.5 * dpr * 0.5])
+          ctx.beginPath(); ctx.arc(0, 0, rRing2, 0, TAU); ctx.stroke()
+          ctx.restore()
+
+          // ── H2. 前景 3D 功能化外部轨道（第一排=工具 / 第二排=全部工作区+对话框） ──
+          drawOuterOrbits(true)
+
+          // ── H2b. 可选「显示所有工作区和会话框名称」（左右分侧朝外排布 + 自动纵向避让防重叠） ──
+          if (prefAllWsChats && allWsChatTags.length) {
+            var leftTags = [], rightTags = []
+            for (var wtI = 0; wtI < allWsChatTags.length; wtI++) {
+              var wt = allWsChatTags[wtI]
+              if (wt.x < cx) leftTags.push(wt)
+              else rightTags.push(wt)
+            }
+            var gapAllY = 22 * (dpr * 0.68)
+            var renderTagSide = function (list, alignLeft) {
+              list.sort(function (a, b) { return a.y - b.y })
+              var prevY = -1e9
+              for (var i = 0; i < list.length; i++) {
+                var item = list[i]
+                var dy = item.y
+                var needGap = item.isChat ? (gapAllY * 0.88) : (gapAllY * 1.15)
+                if (dy - prevY < needGap) dy = prevY + needGap
+                prevY = dy
+                var depthAlpha = item.active ? 1 : (item.z > 0.05 ? 0.66 : 0.94)
+                ctx.save()
+                ctx.globalAlpha = depthAlpha
+                if (Math.abs(dy - item.y) > 2) {
+                  ctx.strokeStyle = 'rgba(' + item.rgb + ',0.4)'
+                  ctx.lineWidth = 0.75 * (dpr * 0.55)
+                  ctx.beginPath()
+                  ctx.moveTo(item.x, item.y)
+                  ctx.lineTo(item.x + (alignLeft ? -8 : 8) * (dpr * 0.55), dy)
+                  ctx.stroke()
+                }
+                drawPillTag(item.x, dy, item.text, item.rgb, item.active, dpr, alignLeft, item.fontScale || 1)
+                ctx.restore()
+              }
+            }
+            renderTagSide(leftTags, true)
+            renderTagSide(rightTags, false)
+          }
+
+          // ── H3. 全部已注入/活跃记忆的常驻名称标签（置于前景轨道之上，自动纵向避让防重叠） ──
+          if (activeMemTags.length) {
+            activeMemTags.sort(function (a, b) { return a.y - b.y })
+            var minGapY = 20 * (dpr * 0.62)
+            var lastTagY = -1e9
+            for (var mtI = 0; mtI < activeMemTags.length; mtI++) {
+              var mTag = activeMemTags[mtI]
+              var drawY = mTag.y
+              if (drawY - lastTagY < minGapY) drawY = lastTagY + minGapY
+              lastTagY = drawY
+              if (Math.abs(drawY - mTag.y) > 2) {
+                ctx.strokeStyle = 'rgba(' + mTag.rgb + ',0.45)'
+                ctx.lineWidth = 0.8 * (dpr * 0.55)
+                ctx.beginPath(); ctx.moveTo(mTag.x, mTag.y); ctx.lineTo(mTag.x + 8 * (dpr * 0.55), drawY); ctx.stroke()
+              }
+              drawPillTag(mTag.x, drawY, mTag.text, mTag.rgb, true, dpr)
+            }
+          }
+
+          // 顶层悬停标签（保证永远浮在最前面不被遮挡）
+          if (hoverTagDraw) {
+            drawPillTag(hoverTagDraw.x, hoverTagDraw.y, hoverTagDraw.text, hoverTagDraw.rgb, true, dpr, false, hoverTagDraw.fontScale || 1)
+          }
+
+          rafId = requestAnimationFrame(draw)
+        }
+        rafId = requestAnimationFrame(draw)
+        return function () {
+          if (rafId) cancelAnimationFrame(rafId)
+          canvas.removeEventListener('pointerdown', onPointerDown)
+          window.removeEventListener('pointermove', onPointerMove)
+          window.removeEventListener('pointerup', onPointerUp)
+          canvas.removeEventListener('pointerleave', onPointerLeave)
+          canvas.removeEventListener('wheel', onWheel)
+          canvas.removeEventListener('contextmenu', onContextMenu)
+          canvas.removeEventListener('dblclick', onDoubleClick)
+          canvas.removeEventListener('click', onCanvasClick)
+        }
+      }, [])
+      return h('canvas', { ref: canvasRef, className: 'dtb-jarvis-canvas', 'aria-hidden': 'true' })
+    }
+
     function MemoryStarGraph(props) {
       var wrapRef = useRef(null), canvasRef = useRef(null), stateRef = useRef(null)
       var onOpenRef = useRef(null)
@@ -5421,11 +7432,14 @@ __cockpitCapture({
         if (!wrap || !canvas || !view.nodes.length) { stateRef.current = null; return }
         var state = mgCreateEngine(view.nodes, view.links, view.rootPath)
         state.style = style
+        state.jarvisSkin = props.jarvisSkin || 'stark'
+        state.jarvisTheme = jarvisThemeOf(state.jarvisSkin)
         mgLayoutOrbits(state, style.orbitCompactness, true)
         function snapNode(node) {
           if (!node) return null
           var role = node.isHub ? '中枢' : node.level === 0 ? '母工作区' : (node.level === 1 || (node.isWs && node.level < 0)) ? '次一级母工作区' : node.isKey ? 'KEY 节点' : '工作区'
-          return { id: node.id, path: node.path, title: node.title, color: node.color, role: role, domain: node.domain || '', deg: node.deg || 0 }
+          var col = node.isHub ? (state.jarvisTheme ? state.jarvisTheme.hex : node.color) : node.color
+          return { id: node.id, path: node.path, title: node.title, color: col, role: role, domain: node.domain || '', deg: node.deg || 0 }
         }
         state.onHoverChange = function (n) { setHoverNode(snapNode(n)) }
         state.onSelectChange = function (n) { setSelectedNode(snapNode(n)) }
@@ -5562,6 +7576,13 @@ __cockpitCapture({
       }, [style])
 
       useEffect(function () {
+        var st = stateRef.current; if (!st) return
+        st.jarvisSkin = props.jarvisSkin || 'stark'
+        st.jarvisTheme = jarvisThemeOf(st.jarvisSkin)
+        mgWake(st)
+      }, [props.jarvisSkin, props.jarvisBgMode])
+
+      useEffect(function () {
         var st = stateRef.current; if (!st || !st.w || !st.h) return
         var rafId = requestAnimationFrame(function () {
           var cur = stateRef.current
@@ -5595,6 +7616,27 @@ __cockpitCapture({
         mgAnimateCam(st, st.w / 2 - n.x * k, st.h / 2 - n.y * k, k, 260)
         setLocateFocus(false)
       }
+      var lastFocusNoteTickRef = useRef(0)
+      useEffect(function () {
+        var fn = props.focusNote
+        if (!fn || !fn.tick || fn.tick === lastFocusNoteTickRef.current) return
+        if (!view.nodes || !view.nodes.length || !stateRef.current) return
+        var wantPath = String(fn.path || '').trim().toLowerCase()
+        var wantLabel = String(fn.label || '').trim().toLowerCase()
+        var hit = null
+        for (var i = 0; i < view.nodes.length; i++) {
+          var nd = view.nodes[i]
+          if (!nd) continue
+          var pLow = String(nd.path || '').trim().toLowerCase()
+          var tLow = String(nd.title || nd.name || '').trim().toLowerCase()
+          if (wantPath && pLow === wantPath) { hit = nd; break }
+          if (!hit && wantLabel && (tLow === wantLabel || pLow.indexOf(wantLabel) >= 0)) hit = nd
+        }
+        if (!hit) return
+        lastFocusNoteTickRef.current = fn.tick
+        var raf = requestAnimationFrame(function () { focusNode(hit.id || hit.path) })
+        return function () { cancelAnimationFrame(raf) }
+      }, [props.focusNote, view.nodes])
       var locateHits = useMemo(function () {
         var q = String(locateQuery || '').trim().toLowerCase()
         if (!q || !view.nodes.length) return []
@@ -5671,6 +7713,18 @@ __cockpitCapture({
               h('div', { className: 'dtb-memgraph-panel-head' },
                 h('span', { className: 'dtb-memgraph-panel-title' }, '星轨设置'),
                 h('button', { type: 'button', className: 'dtb-memgraph-panel-icon', title: '收起', onClick: function () { if (props.onCloseSettings) props.onCloseSettings() } }, '\u00D7')),
+              props.onChooseJarvisSkin ? h('div', { className: 'dtb-jv-mini-seg' },
+                [['stark', '青蓝'], ['apex', '粉紫'], ['gold', '琥珀'], ['crimson', '赤红']].map(function (tk) {
+                  return h('button', {
+                    key: tk[0],
+                    type: 'button',
+                    className: 'dtb-jv-mini-pill' + ((props.jarvisSkin || 'stark') === tk[0] ? ' on' : ''),
+                    onClick: function () { props.onChooseJarvisSkin(tk[0]) }
+                  }, tk[1])
+                })) : null,
+              props.onChooseJarvisBgMode ? h('div', { className: 'dtb-jv-mini-seg cols2', style: { marginBottom: '8px' } },
+                h('button', { type: 'button', className: 'dtb-jv-mini-pill' + ((props.jarvisBgMode || 'sync') === 'sync' ? ' on' : ''), onClick: function () { props.onChooseJarvisBgMode('sync') } }, '跟随壁纸'),
+                h('button', { type: 'button', className: 'dtb-jv-mini-pill' + (props.jarvisBgMode === 'hud' ? ' on' : ''), onClick: function () { props.onChooseJarvisBgMode('hud') } }, '全息深空')) : null,
               h('input', { className: 'dtb-memgraph-input', placeholder: '定位/过滤节点…', value: filterQuery, onChange: function (e) { setFilterQuery(e.target.value) } }),
               mgToggle('显示星轨环', style.showOrbits !== false, function (v) { updateStyle({ showOrbits: v }) }),
               mgToggle('显示 KEY 节点', style.showKeys !== false, function (v) { updateStyle({ showKeys: v }) }),
@@ -6073,8 +8127,9 @@ __cockpitCapture({
     /* model 由调用方传进来：本函数是模块级，看不到组件作用域里的
      * ingressModel / ingressEffort。以前这里直接引用那两个名字，
      * 一提交需求就 ReferenceError（ESLint no-undef 抓到的真 bug）。 */
-    function hubIngress(text, projectId, targetTaskId, intent, model) {
+    function hubIngress(text, projectId, targetTaskId, intent, model, traceId) {
       var body = { text: text, source: INGRESS_CHANNEL, channel: INGRESS_CHANNEL }
+      if (traceId) body.requestId = traceId
       if (projectId) body.projectId = projectId
       /* 中枢输入框选的模型/强度随需求一起送：服务端会落到 card_meta，
        * 启动时交给宿主，这样「中枢判定落卡」和「实际执行」是同一套设定。 */
@@ -9237,6 +11292,101 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
       var _bcomp = useState(false)
       var brainComposerOpen = _bcomp[0]
       var setBrainComposerOpen = _bcomp[1]
+      /* 独立 JARVIS 中枢调度 HUD：持久化开关状态，支持以贾维斯作为常驻主界面。 */
+      var _bjv = useState(function () {
+        try { return localStorage.getItem('dtb-jarvis-open') === '1' } catch (e) { return false }
+      })
+      var jarvisOpen = _bjv[0]
+      var _setJarvisOpenRaw = _bjv[1]
+      function setJarvisOpen(val) {
+        _setJarvisOpenRaw(function (prev) {
+          var next = typeof val === 'function' ? !!val(prev) : !!val
+          try { localStorage.setItem('dtb-jarvis-open', next ? '1' : '0') } catch (e) { /* 忽略 */ }
+          return next
+        })
+      }
+      var _bjvmm = useState(null)
+      var jarvisMemMenu = _bjvmm[0]
+      var setJarvisMemMenu = _bjvmm[1]
+      var _bmgfn = useState(null)
+      var memGraphFocusNote = _bmgfn[0]
+      var setMemGraphFocusNote = _bmgfn[1]
+      var _bjvt = useState(null)
+      var jarvisTrace = _bjvt[0]
+      var setJarvisTrace = _bjvt[1]
+      var _bjvl = useState(null)
+      var jarvisLastTarget = _bjvl[0]
+      var setJarvisLastTarget = _bjvl[1]
+      var _bjvsk = useState(function () {
+        try { return localStorage.getItem('dtb-jarvis-skin') || 'stark' } catch (e) { return 'stark' }
+      })
+      var jarvisSkin = _bjvsk[0]
+      var setJarvisSkin = _bjvsk[1]
+      var _bjvbg = useState(function () {
+        try {
+          var v = localStorage.getItem('dtb-jarvis-bg')
+          return (v === 'hud' || v === 'sync') ? v : 'sync'
+        } catch (e) { return 'sync' }
+      })
+      var jarvisBgMode = _bjvbg[0]
+      var setJarvisBgMode = _bjvbg[1]
+      var JARVIS_PREFS_KEY = 'dtb-jarvis-prefs.v1'
+      var JARVIS_PREFS_DEFAULT = { brightness: 1, coreGlow: 1, animSpeed: 1, autoFocus: true, showLegend: true, showLabels: true, showAllWsAndChats: false, syncBackdropPad: true }
+      var _bjvpr = useState(function () {
+        try {
+          var raw = JSON.parse(localStorage.getItem(JARVIS_PREFS_KEY) || 'null')
+          if (raw && typeof raw === 'object') return Object.assign({}, JARVIS_PREFS_DEFAULT, raw)
+        } catch (e) { /* 忽略 */ }
+        return Object.assign({}, JARVIS_PREFS_DEFAULT)
+      })
+      var jarvisPrefs = _bjvpr[0]
+      var setJarvisPrefs = _bjvpr[1]
+      var _bjvrst = useState(0)
+      var jarvisResetTick = _bjvrst[0]
+      var setJarvisResetTick = _bjvrst[1]
+      var _bjvtick = useState(0)
+      var jarvisTick = _bjvtick[0]
+      var setJarvisTick = _bjvtick[1]
+      var _bjvmem = useState([])
+      var jarvisMemItems = _bjvmem[0]
+      var setJarvisMemItems = _bjvmem[1]
+      var _bjvtl = useState([])
+      var jarvisToolItems = _bjvtl[0]
+      var setJarvisToolItems = _bjvtl[1]
+      var _bjvsn = useState({})
+      var jarvisLiveSnaps = _bjvsn[0]
+      var setJarvisLiveSnaps = _bjvsn[1]
+      var _bjvmc = useState(false)
+      var jarvisMiniComposer = _bjvmc[0]
+      var setJarvisMiniComposer = _bjvmc[1]
+      var jarvisRunSidsRef = useRef([])
+      function chooseJarvisSkin(nextSkin) {
+        setJarvisSkin(nextSkin)
+        try { localStorage.setItem('dtb-jarvis-skin', nextSkin) } catch (e) { /* 忽略 */ }
+      }
+      function chooseJarvisBgMode(nextMode) {
+        var val = nextMode === 'hud' ? 'hud' : 'sync'
+        setJarvisBgMode(val)
+        try { localStorage.setItem('dtb-jarvis-bg', val) } catch (e) { /* 忽略 */ }
+      }
+      function updateJarvisPrefs(patch) {
+        setJarvisPrefs(function (prev) {
+          var next = Object.assign({}, prev, patch)
+          try { localStorage.setItem(JARVIS_PREFS_KEY, JSON.stringify(next)) } catch (e) { /* 忽略 */ }
+          return next
+        })
+      }
+      function resetJarvisPrefsAll() {
+        chooseJarvisSkin('stark')
+        chooseJarvisBgMode('sync')
+        var clean = Object.assign({}, JARVIS_PREFS_DEFAULT)
+        setJarvisPrefs(clean)
+        try { localStorage.setItem(JARVIS_PREFS_KEY, JSON.stringify(clean)) } catch (e) { /* 忽略 */ }
+        setJarvisResetTick(function (v) { return v + 1 })
+      }
+      var jarvisPollRef = useRef(0)
+      var jarvisTraceIdRef = useRef('')
+      var jarvisInputRef = useRef(null)
       /* 主题：透明玻璃（沿用现状）/ 手机 App（暖纸贴纸风，令牌见 tokens.css）。 */
       var _btheme = useState(readBrainTheme)
       var brainTheme = _btheme[0]
@@ -9284,10 +11434,24 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
         setBrainMemoryGraph(next)
         setBrainGearOpen(false)
         if (next) {
+          setJarvisOpen(false)
           setBrainComposerOpen(false)
           setBrainBgMenu(null)
         }
-        setNotice(next ? '已切换到记忆星轨图谱（再点右上角星轨按钮切回脑图）' : '已切回工作台脑图')
+        setNotice('')
+      }
+      function selectBrainView(mode) {
+        var nextJarvis = mode === 'jarvis'
+        var nextMem = mode === 'memory'
+        setJarvisOpen(nextJarvis)
+        setBrainMemoryGraph(nextMem)
+        setBrainGearOpen(false)
+        setBrainBgMenu(null)
+        if (nextJarvis || nextMem) setBrainComposerOpen(false)
+        setNotice('')
+      }
+      function toggleJarvisView() {
+        selectBrainView(jarvisOpen ? 'relation' : 'jarvis')
       }
       /* 从工作区详情打开「当前工作区的记忆图谱」。
        *
@@ -10537,6 +12701,10 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
       var _bnfm = useState(null)
       var brainNodeForkMenu = _bnfm[0]
       var setBrainNodeForkMenu = _bnfm[1]
+      /* 触发分叉前情提示条重绘的轻量计数。 */
+      var _afct = useState(0)
+      var acpForkCtxTick = _afct[0]
+      var setAcpForkCtxTick = _afct[1]
 
       /* 只在选中会话卡片时保留该会话的引用：读取各轮要求与回复,
        * 追问发出后也靠同一订阅回显。回复窗有自己的会话 id：点工作区改看
@@ -10764,7 +12932,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           if (alive) setBrainReply({ sessionId: replySessionId, loading: false, prompt: '', reply: '', turns: [], error: '无法读取该会话' })
         })
         return stopHistory
-      }, [view, brainReplySessionId])
+      }, [view, brainPickSession, brainReplySessionId])
       var brainRef = useRef(null)
       /* 会话详情高度跟内容走：把「上格比例」换算成像素写进 --dtb-detail-cap，
        * auto 行高只受这个上限约束（百分比在 auto 行高里解不出来）；超出上限
@@ -12142,11 +14310,17 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
       }, [])
 
       /* 往既有会话直接追加一条要求（追问 / 定时追问都走这里）：不经过中枢执行许可，
-       * 也不另起会话。旧目录只降级成提示，不拦投递。 */
+       * 也不另起会话。旧目录只降级成提示，不拦投递。
+       * 若该会话是 ACP 历史中间节点分叉出的新会话且尚有未消费的「分叉前情摘要」，
+       * 首轮发送时自动前置注入，发送成功后立即消费清除，避免重复注入。 */
       function sendSessionFollowDirect(sid, text, files) {
         if (!sessionsSvc || typeof sessionsSvc.using !== 'function') {
           return Promise.reject(new Error('会话服务不可用'))
         }
+        var forkCtx = getAcpForkContext(sid)
+        var effectiveText = forkCtx && forkCtx.summary
+          ? forkCtx.summary + '\n\n' + String(text || '').trim()
+          : text
         var nodes = managedNodesRef.current || []
         var workspace = nodes.find(function (n) { return (n.sessionIds || []).indexOf(sid) >= 0 })
         var staleNotice = ''
@@ -12159,7 +14333,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           throw error
         }) : Promise.resolve()
         return check.then(function () {
-          return buildPromptContent(sid, text, files)
+          return buildPromptContent(sid, effectiveText, files)
         }).then(function (content) {
           return sessionsSvc.using(sid, { source: 'dsh-my-taskboard-brain' }, function (reference) {
             return reference.binding.session.prompt(content, 'queue')
@@ -12169,7 +14343,12 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
             var error = result.error || {}
             throw new Error(error.message || error.code || '发送失败')
           }
-          if (staleNotice) return Object.assign({}, result || {}, { warning: staleNotice })
+          if (forkCtx && forkCtx.summary) {
+            clearAcpForkContext(sid)
+            if (typeof setAcpForkCtxTick === 'function') setAcpForkCtxTick(function (n) { return n + 1 })
+          }
+          var mergedWarn = staleNotice || (forkCtx && forkCtx.summary ? '已自动带入截至「' + (forkCtx.stepTag || '分叉节点') + '」的前情上下文并发送' : '')
+          if (mergedWarn) return Object.assign({}, result || {}, { warning: mergedWarn })
           return result
         })
       }
@@ -12532,13 +14711,55 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
 
         /* 中枢要求需求文本非空：只有附件时给一句话占位，保证能落卡。 */
         var requestText = text || ('查看附件（' + files.length + ' 个）')
+        var traceId = 'jv-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7)
+        jarvisTraceIdRef.current = traceId
+        if (jarvisPollRef.current) { clearInterval(jarvisPollRef.current); jarvisPollRef.current = 0 }
+        setJarvisTrace({
+          requestId: traceId,
+          status: 'running',
+          stage: 'received',
+          message: '正在提交需求并启动归口轨迹…',
+          elapsedMs: 0,
+          steps: [{ stage: 'received', status: 'active', label: '接收需求', detail: requestText.slice(0, 60), elapsedMs: 0 }]
+        })
+        if (jarvisOpen) {
+          jarvisPollRef.current = setInterval(function () {
+            if (jarvisTraceIdRef.current !== traceId) return
+            hubFetch('/ingress/trace/' + encodeURIComponent(traceId), { method: 'GET', timeoutMs: 4000 })
+              .then(function (data) {
+                if (jarvisTraceIdRef.current !== traceId || !data || !data.trace) return
+                setJarvisTrace(data.trace)
+                if (data.trace.status === 'done' || data.trace.status === 'ambiguous' || data.trace.status === 'error') {
+                  if (jarvisPollRef.current) { clearInterval(jarvisPollRef.current); jarvisPollRef.current = 0 }
+                }
+              })
+              .catch(function () { /* 轮询失败时静默保持上一帧 */ })
+          }, 350)
+        }
         setIngressBusy(true)
         if (!projectId) setIngressResult(null)
-        hubIngress(requestText, projectId, targetTaskId, intent, { provider: ingressModel && ingressModel.provider, model: ingressModel && ingressModel.model, effort: ingressEffort }).then(function (result) {
+        hubIngress(requestText, projectId, targetTaskId, intent, { provider: ingressModel && ingressModel.provider, model: ingressModel && ingressModel.model, effort: ingressEffort }, traceId).then(function (result) {
+          if (jarvisPollRef.current) { clearInterval(jarvisPollRef.current); jarvisPollRef.current = 0 }
           var task = (result && result.task) || {}
           var project = (result && result.project) || {}
           var source = (result && result.source) || {}
           setIngressText('')
+          /* 同步刷新最终轨迹快照与追踪目标 */
+          hubFetch('/ingress/trace/' + encodeURIComponent(traceId), { method: 'GET', timeoutMs: 4000 })
+            .then(function (d) { if (jarvisTraceIdRef.current === traceId && d && d.trace) setJarvisTrace(d.trace) })
+            .catch(function () { return null })
+          if (result && result.task) {
+            setJarvisLastTarget({
+              cardKey: String(task.legacyCardId || task.id || '').slice(0, 64),
+              taskId: task.id || '',
+              sessionId: task.assignmentSessionId || task.sessionId || '',
+              projectTitle: project.title || project.rootPath || '未命名项目',
+              taskTitle: task.title || requestText,
+              action: (result.decision && result.decision.action) || 'new',
+              reason: (result.decision && result.decision.attribution && result.decision.attribution.reason) || '',
+              at: Date.now()
+            })
+          }
           /* 渠道是「建卡前确认」：已收进待确认队列，还没有卡，附件先寄存在队列项上。 */
           if (result && result.pending) {
             var pending = result.pending
@@ -12560,26 +14781,32 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           /* 卡片 id 与中枢投影一致：迁移卡用 legacy_card_id，新卡用 task.id。 */
           var cardKey = String(task.legacyCardId || task.id || '').slice(0, 64)
           if (files.length && cardKey) movePendingFiles('ingress', cardKey)
-          /* 统一口径：落卡即运行。追加那种不在此列——服务端已经把话投进那张
-           * 卡的会话了，再 launch 一次等于把旧会话重启一遍。 */
-          var willLaunch = hubState.mode === 'hub' && !result.replayed && !!cardKey &&
-            !(result.decision && result.decision.action === 'append')
+          /* 统一口径：落卡即运行。但 append / ask / ignore 或服务端已完成投递时，
+           * 绝不能再调 launchCard——否则会把原卡片的初始需求重新拼装再发进同一会话，
+           * 造成「除了执行新需求外还额外执行一次初始需求」。 */
+          var decisionAction = String((result && result.decision && result.decision.action) || '')
+          var deliveryInfo = (result && (result.delivery || result.delivered)) || null
+          var alreadyDelivered = !!(deliveryInfo && deliveryInfo.delivered)
+          var serverHandled = decisionAction === 'append' || decisionAction === 'ask' || decisionAction === 'ignore' || alreadyDelivered
+          var willLaunch = hubState.mode === 'hub' && !result.replayed && !!cardKey && !serverHandled
           setIngressResult({
             kind: 'ok',
             text: (result.replayed ? '这条需求已在库里：'
-                : (result.decision && result.decision.action === 'append' ? '已追加到：'
-                  : (willLaunch ? '已落卡并启动：' : '已落卡：'))) + (task.title || requestText) +
+                : (decisionAction === 'ask' ? '已追问到：'
+                  : (decisionAction === 'append' ? '已追加到：'
+                    : (decisionAction === 'ignore' ? '已忽略（未建卡）：'
+                      : (willLaunch ? '已落卡并启动：' : '已落卡：'))))) + (task.title || requestText) +
               ' · ' + (project.title || project.rootPath || '未命名项目') +
-              ' · ' + ingressColumnText(task.state) +
+              (task.state ? ' · ' + ingressColumnText(task.state) : '') +
               (result.decision && result.decision.attribution && result.decision.attribution.reason
                 ? ' · 模型：' + String(result.decision.attribution.reason).slice(0, 60)
                 : '') +
               ' · 来源 ' + (source.label || source.key || '本机看板') +
               (files.length ? ' · 附件 ' + files.length + ' 个已挂到卡片' : '') +
-              (result.delivery
-                ? (result.delivery.delivered
+              (deliveryInfo
+                ? (deliveryInfo.delivered
                     ? ' · 已投递到会话'
-                    : ' · 未投递：' + String(result.delivery.reason || '未知原因'))
+                    : ' · 未投递：' + String(deliveryInfo.reason || '未知原因'))
                 : '') +
               /* 看板仍是 legacy 时不假装卡片已经出现在板上。 */
               (hubState.mode === 'hub' ? '' : '（看板数据源仍是 legacy，切到 hub 后出现）')
@@ -12607,6 +14834,10 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
             }).catch(function () { /* 下一轮轮询会补上 */ })
           }
         }).catch(function (error) {
+          if (jarvisPollRef.current) { clearInterval(jarvisPollRef.current); jarvisPollRef.current = 0 }
+          hubFetch('/ingress/trace/' + encodeURIComponent(traceId), { method: 'GET', timeoutMs: 4000 })
+            .then(function (d) { if (jarvisTraceIdRef.current === traceId && d && d.trace) setJarvisTrace(d.trace) })
+            .catch(function () { return null })
           var payload = error.payload || {}
           var suggestion = payload.suggestion || {}
           if (error.code === 'WORKSPACE_AMBIGUOUS' || error.code === 'NO_PROJECTS') {
@@ -12642,6 +14873,119 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
         }).then(function () { setIngressBusy(false) }, function () { setIngressBusy(false) })
       }
 
+      useEffect(function () {
+        function onJarvisKey(ev) {
+          if ((ev.ctrlKey || ev.metaKey) && ev.shiftKey && String(ev.key || '').toLowerCase() === 'j') {
+            ev.preventDefault()
+            toggleJarvisView()
+            return
+          }
+          if (ev.key === 'Escape' && jarvisOpen) {
+            if (brainMenu || brainSessionMenu || jarvisMemMenu) return
+            if (brainFocusMenuOpen) { setBrainFocusMenuOpen(false); setBrainFocusMenuLevel(-1); return }
+            if (brainGearOpen) { setBrainGearOpen(false); return }
+            setJarvisOpen(false)
+          }
+        }
+        window.addEventListener('keydown', onJarvisKey)
+        return function () { window.removeEventListener('keydown', onJarvisKey) }
+      }, [jarvisOpen, brainGearOpen, brainFocusMenuOpen, brainMenu, brainSessionMenu, jarvisMemMenu])
+      useEffect(function () {
+        if (!jarvisOpen) return
+        var alive = true
+        function pullActiveSessionEvents() {
+          var sids = Array.isArray(jarvisRunSidsRef.current) ? jarvisRunSidsRef.current.slice(0, 4) : []
+          if (!sids.length || !sessionsSvc || typeof sessionsSvc.using !== 'function') return
+          sids.forEach(function (sid) {
+            Promise.resolve(sessionsSvc.using(sid, { source: 'dsh-my-taskboard-jarvis' }, function (reference) {
+              return Promise.resolve(reference && reference.ready).catch(function () { return null }).then(function () {
+                var src = reference && reference.binding && reference.binding.eventSource
+                var snap = src && typeof src.getSnapshot === 'function' ? src.getSnapshot() : null
+                var ents = (snap && Array.isArray(snap.entries)) ? snap.entries.slice(-70) : []
+                return ents
+              })
+            })).then(function (ents) {
+              if (!alive || !Array.isArray(ents)) return
+              setJarvisLiveSnaps(function (prev) {
+                var next = Object.assign({}, prev)
+                next[sid] = ents
+                return next
+              })
+            }).catch(function () { /* 不可读时静默跳过 */ })
+          })
+        }
+        pullActiveSessionEvents()
+        // 打开 JARVIS 时定时采样活跃会话（含 ACP）的工具与记忆事件（有运行任务时加快到 900ms 捕捉瞬时工具调用）
+        var iv = setInterval(function () {
+          setJarvisTick(function (v) { return (v + 1) % 10000 })
+          pullActiveSessionEvents()
+        }, 900)
+        // 刷新可用技能列表供第一排工具轨道展示
+        try { if (!SKILL_INDEX.available || !SKILL_INDEX.available.length) refreshSkillCandidates() } catch (e) { /* 忽略 */ }
+          // 拉取全部已创建 KEY 记忆（严格按 dsh-key 标签过滤，剔除工作区/中枢节点，不做 36 人为截断）
+        fetch('/obsidian/api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'graph' }) })
+          .then(function (r) { return r.json() })
+          .catch(function () { return null })
+          .then(function (gData) {
+            if (!alive) return
+            var out = [], seenM = {}
+            if (gData && gData.ok && Array.isArray(gData.nodes)) {
+              // 建工作区节点 path → 工作区标题索引，通过 links 反查每条 dsh-key 记忆归属哪个工作区
+              var wsPathTitle = {}
+              gData.nodes.forEach(function (n) {
+                if (!n) return
+                var tgs = Array.isArray(n.tags) ? n.tags : []
+                for (var i = 0; i < tgs.length; i++) {
+                  if (String(tgs[i] || '').replace(/^#/, '').trim().toLowerCase() === 'dsh-workspace') {
+                    wsPathTitle[String(n.path || '')] = String(n.title || n.name || '').trim().toLowerCase()
+                    break
+                  }
+                }
+              })
+              var keyOwnerMap = {}
+              if (Array.isArray(gData.links)) {
+                gData.links.forEach(function (lk) {
+                  if (!lk) return
+                  var s = String(lk.source || ''), t = String(lk.target || '')
+                  if (wsPathTitle[s]) { (keyOwnerMap[t] = keyOwnerMap[t] || []).push(wsPathTitle[s]) }
+                  if (wsPathTitle[t]) { (keyOwnerMap[s] = keyOwnerMap[s] || []).push(wsPathTitle[t]) }
+                })
+              }
+              gData.nodes.forEach(function (n) {
+                if (!n || !mgIsDshNode(n)) return
+                var tags = Array.isArray(n.tags) ? n.tags : []
+                var isKeyTag = false, isWsOrHub = false
+                for (var ti = 0; ti < tags.length; ti++) {
+                  var tl = String(tags[ti] || '').replace(/^#/, '').trim().toLowerCase()
+                  if (tl === 'dsh-key') isKeyTag = true
+                  if (tl === 'dsh-workspace' || tl === 'dsh-hub') isWsOrHub = true
+                }
+                if (!isKeyTag || isWsOrHub) return
+                var pStr = String(n.path || '')
+                var lbl = String(n.title || n.name || pStr).replace(/\.md$/i, '').slice(0, 18)
+                var uniq = pStr || lbl
+                if (lbl && !seenM[uniq]) {
+                  seenM[uniq] = 1
+                  out.push({ label: lbl, path: pStr.toLowerCase(), rawPath: pStr, owners: keyOwnerMap[pStr] || [], active: false })
+                }
+              })
+            }
+            setJarvisMemItems(out)
+          })
+        fetch('/dsh-agent-cockpit/api/v1/tools', { cache: 'no-store' })
+          .then(function (r) { return r && r.ok ? r.json() : null })
+          .then(function (tData) {
+            if (!alive || !tData || !Array.isArray(tData.tools)) return
+            setJarvisToolItems(tData.tools)
+          })
+          .catch(function () { /* 忽略 */ })
+        return function () { alive = false; clearInterval(iv) }
+      }, [jarvisOpen])
+      useEffect(function () {
+        return function () {
+          if (jarvisPollRef.current) { clearInterval(jarvisPollRef.current); jarvisPollRef.current = 0 }
+        }
+      }, [])
       /* 探测 dsh-wechat 可选插件：仅在用户进入来源/绑定/落卡入口时提醒，不阻塞主流程。 */
       function cockpitWechatInstallHint(contextLabel) {
         return '未检测到 dsh-wechat 插件：如需使用「' + contextLabel + '」，请先安装并启用可选插件 dsh-wechat（仅本机微信落卡与信息来源订阅需要，不影响脑图、中枢任务和记忆）'
@@ -14651,18 +16995,24 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
         setBrainRename({ sessionId: session.id, draft: title, original: title, busy: false, error: '' })
       }
 
-      /* 会话右键菜单：归档 / 改名。 */
-      function openBrainSessionMenu(event, session) {
+      /* 会话右键菜单：归档 / 改名 / （从贾维斯进入时）在工作区表层图谱打开。 */
+      function openBrainSessionMenu(event, session, options) {
         event.preventDefault()
         event.stopPropagation()
         if (!session || session.fold) return
+        setBrainMenu(null)
+        setBrainCoreMenu(null)
+        setJarvisMemMenu(null)
         var width = window.innerWidth || 900
         var height = window.innerHeight || 700
+        var fromJarvis = !!(options && options.fromJarvis)
         setBrainSessionMenu({
           sessionId: session.id,
+          wsId: session.wsId || '',
           title: session.title || session.id,
+          fromJarvis: fromJarvis,
           x: Math.max(8, Math.min(event.clientX, width - 220)),
-          y: Math.max(8, Math.min(event.clientY, height - 205))
+          y: Math.max(8, Math.min(event.clientY, height - (fromJarvis ? 250 : 205)))
         })
       }
 
@@ -14702,6 +17052,22 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           onContextMenu: function (event) { event.preventDefault(); event.stopPropagation() }
         },
           h('div', { className: 'dtb-menu-label' }, menu.title),
+          menu.fromJarvis
+            ? h('button', {
+                className: 'dtb-menu-item',
+                title: '切换到工作区表层脑图并选中该对话',
+                onClick: function () {
+                  var sid = menu.sessionId
+                  var wid = menu.wsId
+                  setBrainSessionMenu(null)
+                  setBrainMemoryGraph(false)
+                  setJarvisOpen(false)
+                  if (wid) setBrainPick(wid)
+                  if (sid) setBrainPickSession(sid)
+                }
+              }, '在工作区表层图谱打开')
+            : null,
+          menu.fromJarvis ? h('div', { className: 'dtb-menu-sep' }) : null,
           h('button', {
             className: 'dtb-menu-item',
             title: '排一条定时追问：到点后作为追问发回这个会话，沿用原对话模型，不新建任务卡',
@@ -14735,11 +17101,13 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
 
       /* 会话详情「修改节点」右键菜单：从这一条节点分叉出一个新会话。
        *
-       * 分叉点用该节点对应的 user/message 的 seq（turn.id = 'msg-<seq>'），
-       * 走宿主 sessions.fork({sessionId, atSeq})：宿主会把这个前缀原样复刻到
-       * 新会话，因此新会话天然带着截至这一节点的历史与产物。分叉不创建新
-       * 任务卡，也不占用中枢执行许可——它只是一次「从这里另开一支」的会话
-       * 复制，新会话的详情就是右侧那一栏。 */
+       * 语义（口径 A）：保留到所选节点为止（含该节点要求 + 回复），裁掉该节点之后的
+       * 所有节点；原会话保持不变，分叉后产生两个独立会话并自动命名区分。
+       * ACP 会话协同（方案 1）：
+       *   · 末尾最新节点分叉：调用 dsh-ntr 的 session/chat-fork-adopt 继承活 ACP 上下文；
+       *   · 历史中间节点分叉（或 adopt 不可用时）：不继承父会话后续节点，而是给新会话
+       *     绑定同一 ACP Agent/模型/强度，并把截至分叉节点的历史摘要写入前情交接缓存，
+       *     首轮追问自动注入，既不丢前文、也不混入被裁掉的后续改动。 */
       function forkBrainTurn(turn, sessionId) {
         var match = /^msg-(\d+)$/.exec(String((turn && turn.id) || ''))
         var atSeq = match ? Number(match[1]) : null
@@ -14752,7 +17120,29 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           return
         }
         setNotice('正在从该节点分叉…')
+        var stepTag = String((turn && turn.tag) || '该节点')
         var fallbackCut = turn && Number.isSafeInteger(turn.endSeq) && turn.endSeq >= atSeq ? turn.endSeq : atSeq
+        var parentTurnsSnapshot = (typeof brainReply !== 'undefined' && brainReply && brainReply.sessionId === sessionId && Array.isArray(brainReply.turns))
+          ? brainReply.turns.slice()
+          : []
+        var turnIndex = Number.isSafeInteger(turn && turn.index) ? turn.index : -1
+        if (turnIndex < 0 && parentTurnsSnapshot.length) {
+          for (var fti = 0; fti < parentTurnsSnapshot.length; fti++) {
+            if (parentTurnsSnapshot[fti] && parentTurnsSnapshot[fti].id === turn.id) { turnIndex = fti; break }
+          }
+        }
+        var totalTurns = Number.isSafeInteger(turn && turn.totalTurns) && turn.totalTurns > 0
+          ? turn.totalTurns
+          : parentTurnsSnapshot.length
+        var parentSummary = (typeof sessionList !== 'undefined' && sessionList && sessionList.byId) ? sessionList.byId[sessionId] : null
+        var parentTitle = String((parentSummary && parentSummary.title) || '')
+        var parentPreset = parentSummary && parentSummary.projectionValues ? parentSummary.projectionValues.agentPreset : ''
+        var acpMapEntry = (typeof brainFollowAcpMap !== 'undefined' && brainFollowAcpMap) ? brainFollowAcpMap[sessionId] : null
+        var isAcpSession = (typeof ACP_PRESET_ID !== 'undefined' && parentPreset === ACP_PRESET_ID) ||
+          parentPreset === 'acp' ||
+          !!(acpMapEntry && acpMapEntry.acpMode) ||
+          /^\[NTR\]/i.test(parentTitle)
+        var resolvedIsTail = totalTurns > 0 && turnIndex >= 0 ? (turnIndex === totalTurns - 1) : false
         /* 分叉点取「这个节点那一轮的末尾」，而不是 user 消息本身——这样复制出的
          * 新会话带着「要求 + 那次回复」这一整节，不会停在半轮。
          * 注意：实时事件窗口（eventSource.getSnapshot）只含最新一页，早期节点是
@@ -14773,20 +17163,113 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
               for (var ti = 0; ti < events.length; ti++) {
                 if (events[ti].seq === atSeq) { targetIdx = ti; break }
               }
-              if (targetIdx < 0) return fallbackCut
+              if (targetIdx < 0) {
+                resolvedIsTail = false
+                return fallbackCut
+              }
               var boundary = null
+              var hasLaterUser = false
               for (var i = targetIdx + 1; i < events.length; i++) {
                 var event = events[i]
                 if (event.type === 'user/message') {
                   var src = event.data && event.data.source
-                  if (!src || !src.kind || src.kind === 'user') break
+                  if (!src || !src.kind || src.kind === 'user') {
+                    hasLaterUser = true
+                    break
+                  }
                 }
-                boundary = event.seq
-                if (event.type === 'turn/end') break
+                if (boundary === null || event.seq > boundary) {
+                  boundary = event.seq
+                }
+                if (event.type === 'turn/end') {
+                  for (var j = i + 1; j < events.length; j++) {
+                    if (events[j].type === 'user/message') {
+                      var srcLater = events[j].data && events[j].data.source
+                      if (!srcLater || !srcLater.kind || srcLater.kind === 'user') { hasLaterUser = true; break }
+                    }
+                  }
+                  break
+                }
               }
+              if (hasLaterUser) resolvedIsTail = false
+              else if (totalTurns <= 0) resolvedIsTail = true
               return boundary === null ? fallbackCut : boundary
             })
           }).catch(function () { return fallbackCut })
+        }
+        var bindAcpAndSaveHandoff = function (newId) {
+          var summaryText = (typeof buildAcpForkSummary === 'function' && parentTurnsSnapshot.length)
+            ? buildAcpForkSummary(parentTurnsSnapshot, turnIndex >= 0 ? turnIndex : parentTurnsSnapshot.length - 1, parentTitle, stepTag)
+            : ''
+          var keptCount = turnIndex >= 0 ? (turnIndex + 1) : parentTurnsSnapshot.length
+          if (summaryText && typeof saveAcpForkContext === 'function') {
+            saveAcpForkContext(newId, {
+              parentSessionId: sessionId,
+              sourceTitle: parentTitle,
+              stepTag: stepTag,
+              turnCount: keptCount,
+              summary: summaryText
+            })
+            if (typeof setAcpForkCtxTick === 'function') setAcpForkCtxTick(function (n) { return n + 1 })
+          }
+          var rpc = (typeof connectionSvc !== 'undefined' && connectionSvc && connectionSvc.rpc) ? connectionSvc.rpc : null
+          if (!rpc || typeof rpc.call !== 'function') return Promise.resolve({ bound: false, keptCount: keptCount, hasSummary: !!summaryText })
+          var resolveAgentMeta = function () {
+            if (acpMapEntry && acpMapEntry.agentId) return Promise.resolve(acpMapEntry)
+            return Promise.resolve(rpc.call('/acp', 'session/chat-list', { dshSessionId: sessionId })).then(function (res) {
+              var val = res && res.ok ? res.value : null
+              if (!val) return null
+              var rows = Array.isArray(val.sessions) ? val.sessions : []
+              var row = rows.find(function (r) { return r && !r.released }) || rows[0] || null
+              var ch = val.choice && typeof val.choice === 'object' ? val.choice : null
+              var aid = String(val.lockedAgentId || (row && row.agentId) || (ch && ch.agentId) || '')
+              var mid = String((row && row.modelId) || (ch && ch.modelId) || '')
+              var eff = String((row && row.reasoningEffort) || (ch && ch.effort) || '')
+              return aid ? { agentId: aid, modelId: mid, effort: eff } : null
+            }).catch(function () { return null })
+          }
+          return resolveAgentMeta().then(function (meta) {
+            if (!meta || !meta.agentId) return { bound: false, keptCount: keptCount, hasSummary: !!summaryText }
+            return Promise.resolve(rpc.call('/acp', 'session/chat-bind', { dshSessionId: newId, agentId: meta.agentId }))
+              .then(function () {
+                var tasks = []
+                if (meta.modelId) tasks.push(Promise.resolve(rpc.call('/acp', 'session/chat-model-set', { dshSessionId: newId, modelId: meta.modelId })).catch(function () {}))
+                if (meta.effort) tasks.push(Promise.resolve(rpc.call('/acp', 'session/chat-effort-set', { dshSessionId: newId, effort: meta.effort, agentId: meta.agentId })).catch(function () {}))
+                return Promise.all(tasks)
+              })
+              .then(function () { return { bound: true, keptCount: keptCount, hasSummary: !!summaryText } })
+              .catch(function () { return { bound: false, keptCount: keptCount, hasSummary: !!summaryText } })
+          })
+        }
+        var finalizeAcpFork = function (newId) {
+          if (!isAcpSession) return Promise.resolve('已分叉，已跳到新会话详情')
+          var rpc = (typeof connectionSvc !== 'undefined' && connectionSvc && connectionSvc.rpc) ? connectionSvc.rpc : null
+          if (resolvedIsTail && rpc && typeof rpc.call === 'function') {
+            return Promise.resolve(rpc.call('/acp', 'session/chat-fork-adopt', {
+              dshSessionId: newId,
+              parentDshSessionId: sessionId
+            })).then(function (adoptRes) {
+              if (adoptRes && adoptRes.ok !== false) {
+                return '已分叉并继承 ACP 上下文，已跳到新会话详情'
+              }
+              return bindAcpAndSaveHandoff(newId).then(function (info) {
+                return info.hasSummary
+                  ? '已分叉并跳到新会话详情（保留 ' + info.keptCount + ' 步；首轮追问将自动带入前情）'
+                  : '已分叉，已跳到新会话详情'
+              })
+            }).catch(function () {
+              return bindAcpAndSaveHandoff(newId).then(function (info) {
+                return info.hasSummary
+                  ? '已分叉并跳到新会话详情（保留 ' + info.keptCount + ' 步；首轮追问将自动带入前情）'
+                  : '已分叉，已跳到新会话详情'
+              })
+            })
+          }
+          return bindAcpAndSaveHandoff(newId).then(function (info) {
+            return info.hasSummary
+              ? '已从「' + stepTag + '」分叉（保留 ' + info.keptCount + ' 步），已跳到新会话详情；首轮追问将自动带入前情上下文'
+              : '已分叉，已跳到新会话详情'
+          })
         }
         var commitFork = function (result) {
           var newId = result && (result.sessionId || result.id ||
@@ -14802,6 +17285,12 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
             return
           }
           newId = String(newId)
+          if (typeof brainTurnCache !== 'undefined' && brainTurnCache && brainTurnCache[newId]) delete brainTurnCache[newId]
+          if (typeof brainChainTurns !== 'undefined' && brainChainTurns && brainChainTurns[newId]) delete brainChainTurns[newId]
+          if (typeof setBrainChainExpandedId === 'function') setBrainChainExpandedId('')
+          if (parentTitle && typeof renameSessionTitle === 'function' && typeof formatForkSessionTitle === 'function') {
+            renameSessionTitle(newId, formatForkSessionTitle(parentTitle, stepTag))
+          }
           ensureBrainWorkbench()
           setBrainPickSession(newId)
           setBrainReplySessionId(newId)
@@ -14810,11 +17299,13 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           if (sessionsSvc && typeof sessionsSvc.refresh === 'function') {
             try { Promise.resolve(sessionsSvc.refresh()).catch(function () {}) } catch (error) { /* ignore */ }
           }
-          setNotice('已分叉，已跳到新会话详情')
+          return finalizeAcpFork(newId).then(function (msg) {
+            setNotice(msg || '已分叉，已跳到新会话详情')
+          })
         }
         Promise.resolve()
           .then(resolveCut)
-          .then(function (cut) { return sessionsSvc.fork({ sessionId: sessionId, atSeq: cut }) })
+          .then(function (cut) { return sessionsSvc.fork({ sessionId: sessionId, atSeq: cut, increaseTitle: true }) })
           .then(commitFork)
           .catch(function (error) {
             setNotice('分叉失败：' + ((error && error.message) || error))
@@ -14835,7 +17326,10 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           turn: {
             id: String((node && node.id) || ''),
             text: String((node && node.text) || ''),
-            endSeq: Number.isSafeInteger(node && node.endSeq) ? node.endSeq : null
+            endSeq: Number.isSafeInteger(node && node.endSeq) ? node.endSeq : null,
+            tag: String((node && node.tag) || '该节点'),
+            index: Number.isSafeInteger(node && node.index) ? node.index : -1,
+            totalTurns: Number.isSafeInteger(node && node.totalTurns) ? node.totalTurns : 0
           },
           label: String((node && node.tag) || '该节点'),
           x: Math.max(8, Math.min(event ? event.clientX : 40, width - 220)),
@@ -15431,17 +17925,98 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
         })
       }
 
-      function openBrainWorkspaceMenu(event, node, descendants, collapsed, onToggleCollapse, parentOf) {
+      /* 贾维斯记忆节点右键菜单：点空白或 Esc 关闭。 */
+      useEffect(function () {
+        if (!jarvisMemMenu) return
+        function onDown(event) {
+          if (event.target && event.target.closest && event.target.closest('.dtb-menu')) return
+          setJarvisMemMenu(null)
+        }
+        function onKey(event) {
+          if (event.key !== 'Escape') return
+          setJarvisMemMenu(null)
+        }
+        document.addEventListener('pointerdown', onDown, true)
+        document.addEventListener('keydown', onKey, true)
+        return function () {
+          document.removeEventListener('pointerdown', onDown, true)
+          document.removeEventListener('keydown', onKey, true)
+        }
+      }, [jarvisMemMenu])
+
+      function openJarvisMemoryMenu(event, memHit) {
+        event.preventDefault()
+        event.stopPropagation()
+        setBrainMenu(null)
+        setBrainSessionMenu(null)
+        setBrainCoreMenu(null)
+        var width = window.innerWidth || 900
+        var height = window.innerHeight || 700
+        setJarvisMemMenu({
+          label: String((memHit && memHit.label) || '记忆'),
+          path: String((memHit && memHit.memPath) || ''),
+          x: Math.max(8, Math.min(event.clientX, width - 220)),
+          y: Math.max(8, Math.min(event.clientY, height - 160))
+        })
+      }
+
+      function renderJarvisMemMenu() {
+        if (!jarvisMemMenu) return null
+        var menu = jarvisMemMenu
+        return h('div', {
+          className: 'dtb-menu',
+          style: { left: menu.x + 'px', top: menu.y + 'px' },
+          onPointerDown: stopEvent,
+          onContextMenu: function (event) { event.preventDefault(); event.stopPropagation() }
+        },
+          h('div', { className: 'dtb-menu-label' }, '◈ ' + menu.label),
+          h('button', {
+            className: 'dtb-menu-item',
+            title: menu.path ? ('在 Obsidian 面板打开 ' + menu.path) : '打开 Obsidian 面板',
+            onClick: function () {
+              var p = menu.path
+              setJarvisMemMenu(null)
+              openObsidianNoteFromGraph(p)
+            }
+          }, '在 Obsidian 打开'),
+          h('button', {
+            className: 'dtb-menu-item',
+            title: '切换到记忆表层星轨图谱并定位该记忆节点',
+            onClick: function () {
+              var p = menu.path
+              var lbl = menu.label
+              setJarvisMemMenu(null)
+              setMemGraphFocusNote({ path: p, label: lbl, tick: Date.now() })
+              setJarvisOpen(false)
+              setBrainGearOpen(false)
+              setBrainComposerOpen(false)
+              setBrainBgMenu(null)
+              setBrainMemoryGraph(true)
+            }
+          }, '在记忆表层图谱打开'),
+          h('div', { className: 'dtb-menu-sep' }),
+          h('button', {
+            className: 'dtb-menu-item',
+            onClick: function () { setJarvisMemMenu(null) }
+          }, '取消')
+        )
+      }
+
+      function openBrainWorkspaceMenu(event, node, descendants, collapsed, onToggleCollapse, parentOf, options) {
         event.preventDefault()
         event.stopPropagation()
         /* 同一时刻只留一个右键菜单。 */
         setBrainCoreMenu(null)
+        setBrainSessionMenu(null)
         setBrainNodeForkMenu(null)
+        setJarvisMemMenu(null)
         var width = window.innerWidth || 900
         var height = window.innerHeight || 700
+        var fromJarvis = !!(options && options.fromJarvis)
         setBrainMenu({
           workspaceId: node.id,
           title: node.title || node.id,
+          fromJarvis: fromJarvis,
           /* 后续节点数、是否已收起、切换回调都在打开菜单时一次带进来：菜单渲染
            * 函数会被测试单独抽进沙箱，那里没有布局数据也没有组件状态。 */
           descendants: descendants || 0,
@@ -15450,8 +18025,8 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           /* 归档确认框要按完整树算子树范围；菜单自己拿不到布局，随打开时带进来。 */
           parentOf: parentOf || {},
           x: Math.max(8, Math.min(event.clientX, width - 220)),
-          /* 菜单现在有 6 项，夹取高度按实际条数留够，别让最后一项跑出屏幕。 */
-          y: Math.max(8, Math.min(event.clientY, height - 310))
+          /* 菜单现在有 6+ 项，夹取高度按实际条数留够，别让最后一项跑出屏幕。 */
+          y: Math.max(8, Math.min(event.clientY, height - (fromJarvis ? 360 : 310)))
         })
       }
 
@@ -17034,6 +19609,21 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           onContextMenu: function (event) { event.preventDefault(); event.stopPropagation() }
         },
           h('div', { className: 'dtb-menu-label' }, menu.title),
+          menu.fromJarvis
+            ? h('button', {
+                className: 'dtb-menu-item',
+                title: '切换到工作区表层脑图并选中该工作区',
+                onClick: function () {
+                  var wid = menu.workspaceId
+                  setBrainMenu(null)
+                  setBrainMemoryGraph(false)
+                  setJarvisOpen(false)
+                  setBrainPickSession('')
+                  setBrainPick(wid)
+                }
+              }, '在工作区表层图谱打开')
+            : null,
+          menu.fromJarvis ? h('div', { className: 'dtb-menu-sep' }) : null,
           h('button', {
             className: 'dtb-menu-item',
             onClick: function () { setBrainMenu(null); openBrainNewTask(menu.workspaceId, menu.title) }
@@ -19063,6 +21653,40 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
             /* ACP（NTR 模式）的确认：这批不在宿主 sessionStatus 里，得单独渲染，
              * 否则点进会话后详情栏是空的、只能回设置页作答（2026-12-12 要求）。 */
             acpPendingBlock(acpPendingForSession(pickSession.id)),
+            (function () {
+              void acpForkCtxTick
+              var forkCtx = getAcpForkContext(pickSession.id)
+              if (!forkCtx) return null
+              return h('div', { className: 'dtb-brain-side-block' },
+                h('div', { className: 'dtb-brain-side-label' }, 'ACP 分叉前情就绪'),
+                h('div', { className: 'dtb-brain-side-path' },
+                  '从「' + (forkCtx.stepTag || '历史节点') + '」分叉（保留 ' + (forkCtx.turnCount || turns.length) + ' 步）；在下方追问框发首条消息时将自动注入前情上下文'),
+                h('div', { style: { display: 'flex', gap: '6px', marginTop: '4px' } },
+                  h('button', {
+                    type: 'button',
+                    className: 'dtb-brain-alias-btn',
+                    title: '若回到原生对话页发消息，可复制前情摘要手动粘贴',
+                    onClick: function () {
+                      try {
+                        if (navigator && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                          navigator.clipboard.writeText(forkCtx.summary).then(function () { setNotice('已复制分叉前情摘要') }, function () { setNotice('复制失败，请直接在下方追问框发送') })
+                        } else {
+                          setNotice('当前环境不支持剪贴板，请在下方追问框直接发送')
+                        }
+                      } catch (error) { setNotice('复制失败，请在下方追问框直接发送') }
+                    }
+                  }, '复制前情'),
+                  h('button', {
+                    type: 'button',
+                    className: 'dtb-brain-alias-btn',
+                    onClick: function () {
+                      clearAcpForkContext(pickSession.id)
+                      setAcpForkCtxTick(function (n) { return n + 1 })
+                    }
+                  }, '忽略')
+                )
+              )
+            })(),
             promptText
               ? h('div', { className: 'dtb-brain-side-block' },
                   h('div', { className: 'dtb-brain-side-label' }, selectedReply.latest ? '最新要求' : '该节点的要求'),
@@ -19116,7 +21740,9 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                           id: turn.id || '',
                           text: turn.text || '',
                           endSeq: Number.isSafeInteger(turn.endSeq) ? turn.endSeq : null,
-                          tag: stepTag
+                          tag: stepTag,
+                          index: index,
+                          totalTurns: turns.length
                         }, pickSession.id)
                       },
                       onClick: function () { setBrainTurn(index === turns.length - 1 ? -1 : (turns[index].id || index)); setBrainReplyOpen(true) }
@@ -20795,70 +23421,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                       }, '驳回')))
                 }))
           : null
-        var brainToolsBar = h('div', { className: 'dtb-brain-tools', onPointerDown: stopEvent, role: 'group', 'aria-label': '画布视野' },
-          h('button', { className: 'dtb-brain-tool memory-graph' + (brainMemoryGraph ? ' on' : ''),
-            type: 'button',
-            title: brainMemoryGraph ? '切回工作台脑图' : '切换记忆星轨图谱（DSH 知识图谱）',
-            'aria-label': brainMemoryGraph ? '切回工作台脑图' : '切换记忆星轨图谱',
-            'aria-pressed': brainMemoryGraph ? 'true' : 'false',
-            onClick: toggleBrainMemoryGraph },
-            h('svg', { viewBox: '0 0 20 20', 'aria-hidden': 'true' },
-              h('circle', { cx: '10', cy: '10', r: '2.3', fill: 'currentColor', stroke: 'none' }),
-              h('circle', { cx: '10', cy: '10', r: '5.5', strokeDasharray: '2.2 2.2' }),
-              h('circle', { cx: '10', cy: '10', r: '8.3', opacity: '0.55' }),
-              h('circle', { cx: '15.2', cy: '6.8', r: '1.3', fill: 'currentColor', stroke: 'none' }))),
-          h('button', { className: 'dtb-brain-tool' + (brainFullView ? ' on' : ''),
-            title: brainFullView ? '回到工作台：显示会话详情与回复详情' : '大屏脑图：收起两栏，专注看整张图',
-            'aria-label': brainFullView ? '回到工作台' : '大屏脑图',
-            'aria-pressed': brainFullView ? 'true' : 'false',
-            onClick: toggleBrainFullView },
-            h('svg', { viewBox: '0 0 20 20', 'aria-hidden': 'true' },
-              brainFullView
-                ? h('path', { d: 'M7 3H3v4M13 3h4v4M17 13v4h-4M3 13v4h4' })
-                : h('path', { d: 'M3 7V3h4M17 7V3h-4M17 13v4h-4M3 13v4h4' }))),
-          h('button', { className: 'dtb-brain-tool composer' + (brainComposerOpen ? ' on' : ''),
-            title: '中枢输入：一句话需求 / 模型 / 新建工作区 / 来源 / 文件',
-            'aria-label': '中枢输入',
-            'aria-expanded': brainComposerOpen ? 'true' : 'false',
-            'aria-haspopup': 'dialog',
-            onClick: function () { setBrainComposerOpen(!brainComposerOpen); setBrainGearOpen(false); setBrainBgMenu(null) } },
-            h('svg', { viewBox: '0 0 20 20', 'aria-hidden': 'true' },
-              h('path', { d: 'M3.5 5.5A2 2 0 0 1 5.5 3.5h9a2 2 0 0 1 2 2v6.5a2 2 0 0 1-2 2H8.5L5 17v-3h-.5a1 1 0 0 1-1-1V5.5Z' }),
-              h('path', { d: 'M7 7.5h6M7 10.5h4' }))),
-          h('button', { className: 'dtb-brain-tool gear' + (brainGearOpen ? ' on' : ''),
-            title: brainMemoryGraph ? '星轨设置：显示星轨环 / KEY 节点 / 紧凑度 / 透明度 / 节点大小' : '画布设置：缩放 / 重置视野 / 动效 / 背景 / 旋转角度',
-            'aria-label': brainMemoryGraph ? '星轨设置' : '画布设置',
-            'aria-expanded': brainGearOpen ? 'true' : 'false',
-            'aria-haspopup': 'dialog',
-            onClick: function () {
-              var next = !brainGearOpen
-              setBrainGearOpen(next)
-              setBrainBgMenu(null)
-              if (next) loadCockpitConfig()
-            } },
-            h('svg', { viewBox: '0 0 20 20', 'aria-hidden': 'true' },
-              h('path', { d: 'M3 5.5h5M12 5.5h5M3 10h9M16 10h1M3 14.5h3M10 14.5h7' }),
-              h('circle', { cx: '10', cy: '5.5', r: '1.8' }),
-              h('circle', { cx: '14', cy: '10', r: '1.8' }),
-              h('circle', { cx: '8', cy: '14.5', r: '1.8' }))),
-          h('button', {
-            className: 'dtb-brain-tool theme' + (brainTheme === 'app' ? ' on' : ''),
-            type: 'button',
-            title: brainTheme === 'app' ? '外观主题：手机 App（点击切回透明玻璃）' : '外观主题：透明玻璃（点击切换到手机 App）',
-            'aria-label': '切换外观主题',
-            'aria-pressed': brainTheme === 'app' ? 'true' : 'false',
-            onClick: toggleBrainTheme
-          },
-            brainTheme === 'app'
-              ? h('svg', { viewBox: '0 0 20 20', 'aria-hidden': 'true' },
-                  h('circle', { cx: '10', cy: '10', r: '6.5' }),
-                  h('path', { d: 'M10 3.5v13', strokeWidth: '1.6' }),
-                  h('path', { d: 'M10 3.5a6.5 6.5 0 0 1 0 13Z', fill: 'currentColor', stroke: 'none' }))
-              : h('svg', { viewBox: '0 0 20 20', 'aria-hidden': 'true' },
-                  h('path', { d: 'M10 2.6L16.4 10 10 17.4 3.6 10 10 2.6Z' }),
-                  h('path', { d: 'M10 6.2L13.2 10 10 13.8 6.8 10 10 6.2Z', opacity: '0.55' })))
-        )
-        /* ── 子脑图筛选器（层层筛选，与手机 App 同一套） ─────────────────
+        /* ── 子脑图筛选器（层层筛选，工作区脑图与贾维斯 3D 视图共用） ─────────
          * 一颗「总网」+ 当前选中链上的每一级 + 「下一级工作区」。
          * 点链上某一级 = 改这一级；点下一级 = 继续往里钻；
          * 候选始终取自完整网络（hubProbe），不受当前子脑图影响。 */
@@ -20955,7 +23518,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
               }, h('span', {}, wsLabel(id)), h('b', {}, String(focusCount(id) || 1)))
             }) : h('div', { className: 'dtb-brain-focusempty' }, '没有下一级工作区'))
         }
-        /* 触发器：贴在搜索框右侧，点一下展开候选（默认收起，不再常驻一排）。 */
+        /* 触发器：脑图搜索框右侧 & 贾维斯顶栏共用，点一下展开层层筛选条。 */
         var brainFocusTrigger = brainRootIds.length ? h('button', {
           type: 'button',
           className: 'dtb-brain-focustrigger' + (brainFocusMenuOpen ? ' on' : ''),
@@ -21013,8 +23576,759 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           focusNextChip,
           focusMenu
         ) : null
+        var jarvisOverlay = jarvisOpen
+          ? (function () {
+              var jTarget = jarvisLastTarget || null
+              var jCard = jTarget && jTarget.cardKey ? findCardById(jTarget.cardKey) : null
+              var jSid = (jTarget && jTarget.sessionId) || (jCard && (jCard.sessionId || jCard.assignmentSessionId)) || ''
+              var jSess = jSid && Array.isArray(sessionList)
+                ? sessionList.find(function (s) { return s && (s.id === jSid || s.sessionId === jSid) })
+                : null
+              var jAcp = jSid && brainAcpRuns ? brainAcpRuns[jSid] : null
+              /* 全局实时活跃会话采集：无论从主输入框、追问框还是 ACP 发起，
+               * 只要有任务正在运行/排队/等待审批，JARVIS 3D 核心就会立刻点亮并跟踪！ */
+              var jLiveRuns = []
+              var jSeenSid = {}
+              if (Array.isArray(sessionList)) {
+                sessionList.forEach(function (s) {
+                  if (!s) return
+                  var sid = s.id || s.sessionId || ''
+                  if (!sid || jSeenSid[sid]) return
+                  var acpRow = brainAcpRuns && brainAcpRuns[sid]
+                  var isRun = !!(s.running || s.state === 'running' || s.busy || (acpRow && acpRow.running))
+                  if (!isRun) return
+                  jSeenSid[sid] = true
+                  jLiveRuns.push({
+                    sid: sid,
+                    title: s.title || s.displayTitle || (acpRow && acpRow.title) || sid.slice(0, 18),
+                    tag: acpRow && acpRow.running ? 'ACP' : '运行中',
+                    warn: false
+                  })
+                })
+              }
+              if (brainAcpRuns && typeof brainAcpRuns === 'object') {
+                Object.keys(brainAcpRuns).forEach(function (sid) {
+                  if (jSeenSid[sid]) return
+                  var acpRow = brainAcpRuns[sid]
+                  if (acpRow && acpRow.running) {
+                    jSeenSid[sid] = true
+                    jLiveRuns.push({ sid: sid, title: acpRow.title || sid.slice(0, 18), tag: 'ACP', warn: false })
+                  }
+                })
+              }
+              var jNeedAttn = (pendingTotalCount || 0) + (pendingCount || 0)
+              var jRunning = !!(jLiveRuns.length || coreRunning || (jSess && (jSess.running || jSess.state === 'running' || jSess.busy)) || (jAcp && jAcp.running) || (jCard && jCard.state === 'running'))
+              var jCands = (ingressResult && Array.isArray(ingressResult.candidates) && ingressResult.candidates.length)
+                ? ingressResult.candidates
+                : ((jarvisTrace && jarvisTrace.summary && Array.isArray(jarvisTrace.summary.candidates)) ? jarvisTrace.summary.candidates : [])
+              var jPhase = ingressBusy ? 'routing'
+                : (ingressResult && ingressResult.kind === 'bad') ? 'error'
+                : (jCands.length || (jarvisTrace && jarvisTrace.status === 'ambiguous')) ? 'ambiguous'
+                : jRunning ? 'running'
+                : jNeedAttn > 0 ? 'ambiguous'
+                : (jarvisTrace && jarvisTrace.status === 'done') ? 'done'
+                : 'idle'
+              var jPhaseText = jPhase === 'routing' ? 'ROUTING'
+                : jPhase === 'ambiguous' ? (jCands.length ? 'AMBIGUOUS' : 'ATTENTION')
+                : jPhase === 'running' ? ('RUNNING · ' + Math.max(1, jLiveRuns.length))
+                : jPhase === 'done' ? 'DISPATCHED'
+                : jPhase === 'error' ? 'ERROR'
+                : 'IDLE'
+              var jSteps = (jarvisTrace && Array.isArray(jarvisTrace.steps)) ? jarvisTrace.steps : []
+              var jElapsed = jarvisTrace && jarvisTrace.elapsedMs ? (jarvisTrace.elapsedMs / 1000).toFixed(1) + 's' : ''
+              var jCoreMain = jPhase === 'routing' ? ((jarvisTrace && jarvisTrace.message) || '正在分析工作区与关联对话…')
+                : jCands.length ? '需要你确认目标工作区 / 对话'
+                : jRunning ? ('Agent 执行中 · ' + (jLiveRuns.length ? (jLiveRuns[0].title + (jLiveRuns.length > 1 ? ' 等 ' + jLiveRuns.length + ' 项' : '')) : ((jTarget && jTarget.taskTitle) || '当前任务')))
+                : jNeedAttn > 0 ? ('有 ' + jNeedAttn + ' 项待审批 / 落卡确认等待处理')
+                : jPhase === 'done' ? ('已派工 · ' + ((jTarget && jTarget.projectTitle) || '目标工作区'))
+                : jPhase === 'error' ? '归口或提交遇到错误'
+                : '等待指令 · 输入需求查看实时归口与运行'
+              var jCoreSub = (ingressResult && ingressResult.text)
+                ? ingressResult.text
+                : (jarvisTrace && jarvisTrace.route && jarvisTrace.route.model
+                    ? ('归口模型：' + jarvisTrace.route.provider + '/' + jarvisTrace.route.model + (jarvisTrace.route.effort ? ' · ' + jarvisTrace.route.effort : ''))
+                    : '任意对话框或追问启动后，3D 核心自动联动切换 RUNNING 律动')
+              var jSnippet = (jSess && (jSess.lastAssistantText || jSess.lastText || jSess.summary))
+                || (jAcp && (jAcp.lastMessage || jAcp.status))
+                || (jCard && (jCard.lastReport || jCard.description))
+                || ''
+              var jModelShort = (ingressModel && ingressModel.model) ? String(ingressModel.model).slice(0, 18) : 'AUTO'
+              /* ── 采集 4 层空间真实数据（工具与技能彻底分离）：
+               *   核内（记忆壳内部） = 已安装技能（全局 + 工作区作用域技能，命中激活时金色点亮）
+               *   球壳包裹节点       = 全部已创建记忆（会话运行时发亮记忆向中枢输送光点流）
+               *   一轨（外圈内环）   = 实时工具（运行中 / 待审批 / 近期调用的原子工具）
+               *   二轨（外圈主环）   = 全部可运行工作区 + 无连线伴生对话框星光点 ── */
+              void jarvisTick
+              jarvisRunSidsRef.current = jLiveRuns.map(function (r) { return r.sid })
+              var jOrbitWorkspaces = []
+              var jOrbitTools = []
+              var jOrbitSkills = []
+              var jOrbitMemories = []
+              var jWsMap = {}, jToolSeen = {}, jSkillSeen = {}, jMemSeen = {}
+              // 1. 先放全量可运行工作区（不再因有运行任务就隐藏其他工作区，不再截断为 4 个）
+              if (Array.isArray(drawItems)) {
+                drawItems.forEach(function (diW) {
+                  if (!diW || !diW.id) return
+                  var entryW = { wsId: diW.id, label: String(diW.title || wsLabel(diW.id) || diW.id).slice(0, 14), sid: '', active: false, sessions: [] }
+                  jWsMap[diW.id] = entryW
+                  jOrbitWorkspaces.push(entryW)
+                })
+              }
+              // 把脑图同源的可见对话框（satList + 实时运行中的 jLiveRuns）全部挂到对应工作区的伴生卫星
+              var jLiveSidSet = {}
+              jLiveRuns.forEach(function (r) { jLiveSidSet[r.sid] = 1 })
+              var jChatSeen = {}
+              var jChatTotal = 0
+              function attachOrbitChat(sidS, widS, titleS, isRunS) {
+                if (!sidS || jChatSeen[sidS]) return
+                jChatSeen[sidS] = 1
+                var targetW = widS ? jWsMap[widS] : null
+                if (!targetW && isRunS && !focusRootNow) {
+                  var wKeyFallback = widS || sidS
+                  targetW = jWsMap[wKeyFallback] || { wsId: widS || '', label: String((widS && wsLabel(widS)) || titleS || sidS.slice(0, 10)).slice(0, 14), sid: sidS, active: true, sessions: [] }
+                  if (!jWsMap[wKeyFallback]) { jWsMap[wKeyFallback] = targetW; jOrbitWorkspaces.unshift(targetW) }
+                }
+                if (!targetW) return
+                jChatTotal += 1
+                if (isRunS) {
+                  targetW.active = true
+                  if (!targetW.sid) targetW.sid = sidS
+                }
+                var chatItem = { sid: sidS, label: String(titleS || sidS.slice(0, 12)).slice(0, 14), active: isRunS }
+                if (isRunS) targetW.sessions.unshift(chatItem)
+                else if (targetW.sessions.length < 4) targetW.sessions.push(chatItem)
+              }
+              if (Array.isArray(satList)) {
+                satList.forEach(function (sat) {
+                  if (!sat || sat.fold) return
+                  var sidS = sat.id || sat.sessionId || ''
+                  var isRunS = !!(sat.running || jLiveSidSet[sidS])
+                  attachOrbitChat(sidS, sat.wsId || '', sat.title || sat.displayTitle || '', isRunS)
+                })
+              }
+              jLiveRuns.forEach(function (run) {
+                var sObj = Array.isArray(sessionList) ? sessionList.find(function (s) { return s && (s.id === run.sid || s.sessionId === run.sid) }) : null
+                var widR = sObj ? sessionWorkspaceId(sObj) : ''
+                attachOrbitChat(run.sid, widR, run.title, true)
+              })
+              var jActiveSkills = {} // skillName(lower) → sid，反查点亮核内对应的技能弧段
+              var jActiveToolMap = {} // toolName(lower) → { label, active, warn, sid }，支持 ACP 解包 + 本轮调用余韵高亮
+              var ACP_TOOL_ALIASES = {
+                run_command: 'pwsh',
+                bash: 'pwsh',
+                shell: 'pwsh',
+                read_file: 'read',
+                edit_file: 'edit',
+                write_file: 'write',
+                search_web: 'web_search',
+                find_by_name: 'glob',
+                list_dir: 'glob',
+                grep_search: 'grep'
+              }
+              function unwrapToolName(rawName, rawArgs) {
+                var tName = String(rawName || 'tool').trim()
+                if (/acp_tool_call/i.test(tName) && rawArgs) {
+                  try {
+                    var parsed = typeof rawArgs === 'string' ? JSON.parse(rawArgs) : rawArgs
+                    var inner = parsed && (parsed.tool || parsed.name || parsed.toolName || parsed.kind)
+                    if (inner && typeof inner === 'string') tName = inner.trim()
+                  } catch (e) {
+                    var tm = String(rawArgs).match(/"tool"\s*:\s*"([^"]+)"/)
+                    if (tm && tm[1]) tName = tm[1].trim()
+                  }
+                }
+                return tName
+              }
+              jLiveRuns.forEach(function (run) {
+                // 优先读实时 binding，否则用 sessionsSvc.using 拉回来的缓存快照（覆盖后台 ACP 会话！）
+                try {
+                  var bnd = sessionsSvc && typeof sessionsSvc.binding === 'function' ? sessionsSvc.binding(run.sid) : null
+                  var snap = bnd && bnd.eventSource && typeof bnd.eventSource.getSnapshot === 'function' ? bnd.eventSource.getSnapshot() : null
+                  var ents = (snap && Array.isArray(snap.entries) && snap.entries.length)
+                    ? snap.entries
+                    : (Array.isArray(jarvisLiveSnaps[run.sid]) ? jarvisLiveSnaps[run.sid] : [])
+                  var openCalls = {}, turnTools = []
+                  function inspectToolEntry(cid, name, rawText) {
+                    var raw = String(rawText || '')
+                    var tName = unwrapToolName(name, raw)
+                    openCalls[cid] = { name: tName, raw: raw }
+                    turnTools.push({ cid: cid, name: tName, raw: raw })
+                    // 反查是否调用了某个已安装技能（如 .../skills/<skill-name>/SKILL.md）
+                    var skHit = raw.match(/[/\\]([A-Za-z0-9_.-]{2,40})[/\\]SKILL\.md/i)
+                    if (skHit && skHit[1]) jActiveSkills[skHit[1].toLowerCase()] = run.sid
+                    var mHit = raw.match(/(KEY\.md|MEMORY\.md|CLAUDE\.md|AGENTS\.md|[\u4e00-\u9fa5A-Za-z0-9_-]{2,18}\.md)/i)
+                    if (mHit && !/SKILL\.md/i.test(mHit[1]) && !jMemSeen[mHit[1]]) {
+                      jMemSeen[mHit[1]] = 1
+                      jOrbitMemories.push({ label: mHit[1].slice(0, 16), active: true })
+                    } else if (/memory/i.test(tName) && !jMemSeen[tName]) {
+                      jMemSeen[tName] = 1
+                      jOrbitMemories.push({ label: tName.slice(0, 16), active: true })
+                    }
+                  }
+                  var startIdx = Math.max(0, ents.length - 70)
+                  for (var tiScan = ents.length - 1; tiScan >= startIdx; tiScan--) {
+                    var tEv = ents[tiScan] && ents[tiScan].event
+                    if (tEv && (tEv.type === 'turn/start' || tEv.type === 'user/message')) {
+                      startIdx = tiScan
+                      break
+                    }
+                  }
+                  for (var ei3 = startIdx; ei3 < ents.length; ei3++) {
+                    var ev3 = ents[ei3] && ents[ei3].event, d3 = ev3 && ev3.data
+                    if (!ev3 || !d3) continue
+                    if (ev3.type === 'user/message') {
+                      var uTxt = typeof d3.text === 'string' ? d3.text : JSON.stringify(d3.content || d3.message || '')
+                      var slRe = /\/([A-Za-z0-9_.-]{2,40})/g, slM
+                      while ((slM = slRe.exec(uTxt)) !== null) {
+                        jActiveSkills[slM[1].toLowerCase()] = run.sid
+                      }
+                    } else if (ev3.type === 'tool/call') {
+                      var cid3 = String(d3.callId || ei3)
+                      var tn3 = String(d3.name || d3.tool || d3.title || 'tool')
+                      var rawArg = typeof d3.argsRaw === 'string' ? d3.argsRaw : (typeof d3.arguments === 'string' ? d3.arguments : JSON.stringify(d3.arguments || d3.args || ''))
+                      inspectToolEntry(cid3, tn3, rawArg)
+                    } else if (ev3.type === 'assistant/message' && d3.message && Array.isArray(d3.message.content)) {
+                      d3.message.content.forEach(function (blk, bi3) {
+                        if (!blk || (blk.type !== 'tool_use' && blk.type !== 'tool-call' && blk.type !== 'mcp_tool_use')) return
+                        var blkRaw = typeof blk.arguments === 'string' ? blk.arguments : JSON.stringify(blk.input || blk.arguments || blk.args || '')
+                        inspectToolEntry(String(blk.id || blk.callId || (ei3 + '-' + bi3)), blk.name || blk.tool || 'tool', blkRaw)
+                      })
+                    } else if (ev3.type === 'tool/result') {
+                      var m3 = d3.message || {}
+                      var rid3 = String((m3.source && m3.source.callId) || m3.toolCallId || d3.callId || '')
+                      if (rid3 && openCalls[rid3]) delete openCalls[rid3]
+                    }
+                  }
+                  function markToolActive(rawToolName) {
+                    var clean = String(rawToolName || '').trim()
+                    var low = clean.toLowerCase()
+                    if (!low) return
+                    var aliasLow = ACP_TOOL_ALIASES[low] || low
+                    var hitEntry = { label: clean.slice(0, 18), active: true, warn: false, sid: run.sid }
+                    jActiveToolMap[low] = hitEntry
+                    if (aliasLow !== low) jActiveToolMap[aliasLow] = hitEntry
+                  }
+                  // 正在执行中的工具全部点亮；同时把当前运行轮次最近 3 次工具调用保留余韵点亮，避免毫秒级工具调用一闪而过完全看不到光效
+                  Object.keys(openCalls).forEach(function (cid) { markToolActive(openCalls[cid].name) })
+                  var recentHitCount = 0
+                  for (var ri3 = turnTools.length - 1; ri3 >= 0 && recentHitCount < 3; ri3--) {
+                    var rtName = turnTools[ri3].name
+                    if (!jActiveToolMap[String(rtName || '').toLowerCase()]) recentHitCount += 1
+                    markToolActive(rtName)
+                  }
+                } catch (e) { /* 读不到事件窗口时静默跳过 */ }
+              })
+              // 补充待审批工具（高亮琥珀警示）
+              if (Array.isArray(acpPending)) {
+                acpPending.slice(0, 4).forEach(function (apRow) {
+                  var tlName = String((apRow && (apRow.toolName || apRow.title)) || '待审批').slice(0, 16)
+                  var tlKey = tlName.toLowerCase()
+                  jActiveToolMap[tlKey] = { label: tlName, active: true, warn: true, sid: apRow && apRow.sessionId || '' }
+                })
+              }
+              // 保持宿主真实工具槽位顺序稳定：命中 jActiveToolMap 直接原地高亮并向球心发射光束，不打乱一轨排布
+              var jMatchedActiveKeys = {}
+              if (Array.isArray(jarvisToolItems) && jarvisToolItems.length) {
+                jarvisToolItems.forEach(function (regT) {
+                  var rawName = String((typeof regT === 'string' ? regT : (regT && regT.name)) || '').trim()
+                  var lowName = rawName.toLowerCase()
+                  if (rawName && !jToolSeen[lowName]) {
+                    jToolSeen[lowName] = 1
+                    var actInfo = jActiveToolMap[lowName]
+                    if (actInfo) jMatchedActiveKeys[lowName] = 1
+                    jOrbitTools.push({
+                      label: actInfo ? actInfo.label : rawName.slice(0, 18),
+                      active: !!(actInfo && actInfo.active),
+                      warn: !!(actInfo && actInfo.warn),
+                      sid: actInfo ? actInfo.sid : ''
+                    })
+                  }
+                })
+              }
+              // 补入未在宿主静态列表里的动态/ACP 活跃工具（如外部 MCP 工具）
+              Object.keys(jActiveToolMap).forEach(function (ak) {
+                if (jMatchedActiveKeys[ak]) return
+                var aIt = jActiveToolMap[ak]
+                var lblLow = String(aIt.label || '').toLowerCase()
+                if (jToolSeen[ak] || jToolSeen[lblLow]) return
+                // 若它的别名已匹配到宿主槽位，不重复追加
+                var ali = ACP_TOOL_ALIASES[ak]
+                if (ali && jMatchedActiveKeys[ali]) return
+                jToolSeen[ak] = 1
+                jToolSeen[lblLow] = 1
+                jOrbitTools.unshift(aIt)
+              })
+              // 仅在宿主工具接口暂不可用且无实时工具时，兜底常用核心工具列表
+              if (!jOrbitTools.length) {
+                ['read', 'edit', 'write', 'pwsh', 'web_search', 'memory', 'hub_recent_tasks', 'subagent'].forEach(function (bt) {
+                  var btLow = bt.toLowerCase()
+                  if (!jToolSeen[btLow]) {
+                    jToolSeen[btLow] = 1
+                    jOrbitTools.push({ label: bt, active: false, warn: false, sid: '' })
+                  }
+                })
+              }
+              // 收集当前运行工作区所绑定的技能名，用于二轨微亮标识
+              var jBoundSkills = {}
+              jOrbitWorkspaces.forEach(function (wIt) {
+                if (!wIt || !wIt.active || !wIt.wsId) return
+                var wSkills = (SKILL_INDEX.workspaces && SKILL_INDEX.workspaces[wIt.wsId] && SKILL_INDEX.workspaces[wIt.wsId].skills) || []
+                wSkills.forEach(function (sn) { if (sn) jBoundSkills[String(sn).trim().toLowerCase()] = 1 })
+              })
+              // 补充全部可用技能到独立的二轨（技能轨）：命中 jActiveSkills 时整段金色点亮并拉光束连线球心！
+              if (Array.isArray(SKILL_INDEX.available)) {
+                SKILL_INDEX.available.forEach(function (sk) {
+                  var rawSk = String((typeof sk === 'string' ? sk : (sk && (sk.name || sk.id || sk.title))) || '')
+                  var skName = rawSk.slice(0, 18)
+                  var skLow = rawSk.trim().toLowerCase()
+                  var hitSid = jActiveSkills[skLow] || ''
+                  var isBound = !!jBoundSkills[skLow]
+                  if (skName && !jSkillSeen[skLow]) {
+                    jSkillSeen[skLow] = 1
+                    var itemS = { label: skName, active: !!hitSid, bound: isBound, sid: hitSid }
+                    if (hitSid) jOrbitSkills.unshift(itemS)
+                    else jOrbitSkills.push(itemS)
+                  }
+                })
+              }
+              // 收集当前运行中工作区名称集合，用于联动点亮球壳上归属该工作区的已注入上下文记忆
+              var jActiveWsNames = []
+              jOrbitWorkspaces.forEach(function (wIt) {
+                if (wIt && wIt.active && wIt.label) jActiveWsNames.push(String(wIt.label).trim().toLowerCase())
+              })
+              // 合并归口轨迹命中的记忆线索与全部已创建记忆项（运行工作区对应记忆自动 active 亮起并向心吸收）
+              if (jarvisTrace && Array.isArray(jarvisTrace.steps)) {
+                jarvisTrace.steps.forEach(function (stM) {
+                  if (stM && (stM.stage === 'retrieving_cards' || stM.stage === 'searching_sessions') && stM.detail && !jMemSeen[stM.stage]) {
+                    jMemSeen[stM.stage] = 1
+                    jOrbitMemories.push({ label: String(stM.detail).slice(0, 16), active: ingressBusy })
+                  }
+                })
+              }
+              if (Array.isArray(jarvisMemItems)) {
+                jarvisMemItems.forEach(function (mi) {
+                  if (!mi || !mi.label || jMemSeen[mi.label]) return
+                  jMemSeen[mi.label] = 1
+                  var memActive = false
+                  if (jActiveWsNames.length) {
+                    // 严格按图谱直连边 owners 精确匹配当前运行的工作区本身，杜绝宽泛路径子串误点亮整个域
+                    var owners = Array.isArray(mi.owners) ? mi.owners : []
+                    for (var aw = 0; aw < jActiveWsNames.length; aw++) {
+                      var wn = jActiveWsNames[aw]
+                      if (wn && owners.indexOf(wn) >= 0) {
+                        memActive = true
+                        break
+                      }
+                    }
+                  }
+                  var mEntry = { label: mi.label, path: mi.path || '', rawPath: mi.rawPath || '', owners: mi.owners || [], active: memActive }
+                  if (memActive) jOrbitMemories.unshift(mEntry)
+                  else jOrbitMemories.push(mEntry)
+                })
+              }
+              var jMemTotal = jOrbitMemories.length
+              var jToolTotal = jOrbitTools.length
+              var jSkillTotal = jOrbitSkills.length
+              var jOrbitData = {
+                workspaces: jOrbitWorkspaces,
+                memories: jOrbitMemories.slice(0, 64),
+                tools: jOrbitTools.slice(0, 64),
+                skills: jOrbitSkills.slice(0, 32)
+              }
+              function intentLabel(act) {
+                if (act === 'append') return '追加对话'
+                if (act === 'serial') return '串联后续'
+                if (act === 'parallel') return '并联任务'
+                return '新建任务'
+              }
+              var jCompact = !brainFullView
+              var jShowTraceCard = !!(ingressBusy || (jarvisTrace && jarvisTrace.status === 'running') || (jSteps.length && (jarvisTrace && jarvisTrace.status === 'error')))
+              var jShowRunCard = !!(jLiveRuns.length > 0)
+              var jShowAnySide = !!(jShowRunCard || jShowTraceCard || jCands.length)
+              function pickJarvisSession(sid) {
+                if (!sid) return
+                ensureBrainWorkbench()
+                var sObj = (sessionList && sessionList.byId && sessionList.byId[sid]) || null
+                var ownerWs = sObj ? brainOwner(sObj) : ''
+                if (ownerWs) setBrainPick(ownerWs)
+                setBrainPickSession(sid)
+                setBrainReplyOpen(true)
+              }
+              var el = h('div', {
+                className: 'dtb-jarvis-backdrop theme-' + jarvisSkin + (jarvisBgMode === 'sync' ? ' bg-sync' : '') + (jarvisPrefs.syncBackdropPad === false ? ' no-sync-pad' : ''),
+                role: 'region',
+                'aria-label': 'JARVIS 中枢调度视图',
+                onPointerDown: stopEvent
+              },
+                h('div', { className: 'dtb-jarvis-shell' + (jCompact ? ' compact' : '') },
+                  h('div', { className: 'dtb-jarvis-stage-bg' },
+                    h(JarvisCoreCanvas, {
+                      phase: jPhase,
+                      skin: jarvisSkin,
+                      transparentBg: jarvisBgMode === 'sync',
+                      prefs: jarvisPrefs,
+                      resetCamTick: jarvisResetTick,
+                      orbitData: jOrbitData,
+                      onPickSession: pickJarvisSession,
+                      onPickWorkspace: function (wsId) {
+                        if (!wsId) return
+                        setBrainPickSession('')
+                        setBrainPick(wsId)
+                      },
+                      onContextHit: function (ev, hit) {
+                        if (!hit) return
+                        if (hit.kind === 'chat' && hit.sid) {
+                          var sObj = (sessionList && sessionList.byId && sessionList.byId[hit.sid])
+                            || (Array.isArray(sessionList) ? sessionList.find(function (s) { return s && (s.id === hit.sid || s.sessionId === hit.sid) }) : null)
+                          var fullTitle = (sObj && (sObj.title || sObj.displayTitle)) || hit.label || hit.sid
+                          setBrainPickSession(hit.sid)
+                          if (hit.wsId) setBrainPick(hit.wsId)
+                          openBrainSessionMenu(ev, { id: hit.sid, wsId: hit.wsId || '', title: fullTitle, fold: 0 }, { fromJarvis: true })
+                        } else if (hit.kind === 'ws' && hit.wsId) {
+                          var wsObj = (Array.isArray(drawItems) ? drawItems.find(function (d) { return d && d.id === hit.wsId }) : null)
+                            || { id: hit.wsId, title: wsLabel(hit.wsId) || hit.label || hit.wsId }
+                          setBrainPickSession('')
+                          setBrainPick(hit.wsId)
+                          openBrainWorkspaceMenu(
+                            ev,
+                            wsObj,
+                            brainDescendantCount(layout.fullParentOf, hit.wsId),
+                            !!brainCollapsed[hit.wsId],
+                            toggleBrainCollapsed,
+                            layout.fullParentOf,
+                            { fromJarvis: true }
+                          )
+                        } else if (hit.kind === 'mem') {
+                          openJarvisMemoryMenu(ev, hit)
+                        }
+                      },
+                      callout: ''
+                    })),
+                  jCompact
+                    ? h('div', { className: 'dtb-jarvis-mini-bar' },
+                        h('span', { className: 'dtb-jarvis-dot ' + jPhase }),
+                        h('span', { className: 'dtb-jarvis-phase ' + jPhase }, jPhaseText),
+                        h('button', {
+                          type: 'button',
+                          className: 'dtb-jarvis-mini-chip' + (jarvisMiniComposer ? ' on' : ''),
+                          title: '展开 / 收起中枢输入框',
+                          onClick: function () { setJarvisMiniComposer(!jarvisMiniComposer) }
+                        }, jarvisMiniComposer ? '收起输入' : '中枢输入'),
+                        brainFocusTrigger ? h('div', { className: 'dtb-jarvis-focus-wrap' }, brainFocusTrigger) : null)
+                    : h('div', { className: 'dtb-jarvis-head' },
+                        h('div', { className: 'dtb-jarvis-brand' },
+                          h('span', { className: 'dtb-jarvis-dot ' + jPhase }),
+                          h('span', { className: 'dtb-jarvis-title' }, 'JARVIS · 中枢调度控制台'),
+                          h('span', { className: 'dtb-jarvis-phase ' + jPhase }, jPhaseText)),
+                        h('div', { className: 'dtb-jarvis-head-right' },
+                          h('button', {
+                            type: 'button',
+                            className: 'dtb-jarvis-mini-chip' + (jarvisMiniComposer ? ' on' : ''),
+                            title: '展开 / 收起中枢输入框',
+                            onClick: function () { setJarvisMiniComposer(!jarvisMiniComposer) }
+                          }, jarvisMiniComposer ? '收起输入' : '中枢输入'),
+                          brainFocusTrigger ? h('div', { className: 'dtb-jarvis-focus-wrap' }, brainFocusTrigger) : null,
+                          jElapsed ? h('span', {}, '耗时 ' + jElapsed) : null,
+                          h('span', {}, 'Ctrl+Shift+J'))),
+                  brainFocusBar,
+                  jarvisMiniComposer
+                    ? h('div', {
+                        className: 'dtb-jarvis-foot dtb-jarvis-composer-host',
+                        onPointerDown: stopEvent,
+                        onWheel: stopEvent
+                      }, renderBrainComposer())
+                    : null,
+                  h('div', { className: 'dtb-jarvis-body' },
+                    h('span', { className: 'dtb-jarvis-corner tl', 'aria-hidden': 'true' }),
+                    h('span', { className: 'dtb-jarvis-corner tr', 'aria-hidden': 'true' }),
+                    h('span', { className: 'dtb-jarvis-corner bl', 'aria-hidden': 'true' }),
+                    h('span', { className: 'dtb-jarvis-corner br', 'aria-hidden': 'true' }),
+                    jarvisPrefs.showLegend !== false
+                      ? h('div', { className: 'dtb-jarvis-legend', 'aria-label': '轨道图例' },
+                          h('span', { className: 'dtb-jarvis-legend-item' }, h('span', { className: 'dtb-jarvis-legend-dot skill' }), '核内技能(' + jSkillTotal + ')'),
+                          h('span', { className: 'dtb-jarvis-legend-item' }, h('span', { className: 'dtb-jarvis-legend-dot mem' }), '球壳记忆(' + jMemTotal + ')'),
+                          h('span', { className: 'dtb-jarvis-legend-item' }, h('span', { className: 'dtb-jarvis-legend-dot tool' }), '一轨工具(' + jToolTotal + ')'),
+                          h('span', { className: 'dtb-jarvis-legend-item' }, h('span', { className: 'dtb-jarvis-legend-dot ws' }), '二轨工作区(' + jOrbitData.workspaces.length + ')'),
+                          h('span', { className: 'dtb-jarvis-legend-item' }, h('span', { className: 'dtb-jarvis-legend-dot chat' }), '对话(' + jChatTotal + ')'))
+                      : null,
+                    jShowAnySide
+                      ? h('div', { className: 'dtb-jarvis-side-col' },
+                          jShowRunCard
+                            ? h('div', { className: 'dtb-jarvis-card' },
+                                h('div', { className: 'dtb-jarvis-card-head' },
+                                  h('span', {}, '运行中任务'),
+                                  h('span', { className: 'dtb-jarvis-card-head-line', 'aria-hidden': 'true' }),
+                                  h('span', { className: 'dtb-jarvis-card-meta' }, jLiveRuns.length + ' 项')),
+                                h('div', { className: 'dtb-jarvis-steps' }, jLiveRuns.slice(0, 6).map(function (run) {
+                                  return h('button', {
+                                    key: 'jvr-' + run.sid,
+                                    type: 'button',
+                                    className: 'dtb-jarvis-run-item',
+                                    onClick: function () { pickJarvisSession(run.sid) }
+                                  },
+                                    h('span', { className: 'dtb-jarvis-run-title' }, run.title),
+                                    h('span', { className: 'dtb-jarvis-run-tag' + (run.warn ? ' warn' : '') }, run.tag))
+                                })))
+                            : null,
+                          jShowTraceCard
+                            ? h('div', { className: 'dtb-jarvis-card' },
+                                h('div', { className: 'dtb-jarvis-card-head' },
+                                  h('span', {}, '归口轨迹'),
+                                  h('span', { className: 'dtb-jarvis-card-head-line', 'aria-hidden': 'true' }),
+                                  h('span', { className: 'dtb-jarvis-card-meta' }, jSteps.length + ' 步'),
+                                  !ingressBusy
+                                    ? h('button', { type: 'button', className: 'dtb-jarvis-card-dismiss', title: '关闭轨迹', onClick: function () { setJarvisTrace(null) } }, '×')
+                                    : null),
+                                h('div', { className: 'dtb-jarvis-steps' }, jSteps.map(function (st, idx) {
+                                  return h('div', { key: 'jvs-' + st.stage + '-' + idx, className: 'dtb-jarvis-step ' + (st.status || 'done') },
+                                    h('span', { className: 'dtb-jarvis-step-dot' }),
+                                    h('div', {},
+                                      h('div', { className: 'dtb-jarvis-step-label' }, st.label || st.stage),
+                                      st.detail ? h('div', { className: 'dtb-jarvis-step-detail' }, st.detail) : null),
+                                    h('span', { className: 'dtb-jarvis-step-ms' }, Number.isFinite(st.elapsedMs) ? (st.elapsedMs + 'ms') : ''))
+                                })))
+                            : null,
+                          jCands.length
+                            ? h('div', { className: 'dtb-jarvis-card' },
+                                h('div', { className: 'dtb-jarvis-card-head' },
+                                  h('span', {}, '候选确认'),
+                                  h('span', { className: 'dtb-jarvis-card-head-line', 'aria-hidden': 'true' }),
+                                  h('span', { className: 'dtb-jarvis-card-meta' }, jCands.length + ' 个')),
+                                h('div', { className: 'dtb-jarvis-cands' }, jCands.map(function (item, ci) {
+                                  return h('button', {
+                                    key: 'jvc-' + (item.projectId || '') + '-' + (item.taskId || ci),
+                                    type: 'button',
+                                    className: 'dtb-jarvis-cand',
+                                    disabled: ingressBusy,
+                                    onClick: function () { submitIngress(item.projectId, item.taskId, item.intent) }
+                                  },
+                                    h('div', { className: 'dtb-jarvis-cand-top' },
+                                      h('span', {}, item.text || item.title || item.projectId),
+                                      h('span', { className: 'dtb-jarvis-cand-badge' }, intentLabel(item.intent))),
+                                    item.reason ? h('div', { className: 'dtb-jarvis-cand-reason' }, item.reason) : null)
+                                })))
+                            : null)
+                      : null),
+                  brainGearOpen
+                    ? h('div', {
+                        className: 'dtb-jarvis-settings',
+                        role: 'dialog',
+                        'aria-label': '贾维斯设置',
+                        onPointerDown: stopEvent,
+                        onWheel: stopEvent
+                      },
+                        h('div', { className: 'dtb-jarvis-set-head' },
+                          h('span', { className: 'dtb-jarvis-set-title' }, '贾维斯设置'),
+                          h('button', {
+                            type: 'button',
+                            className: 'dtb-jarvis-set-close',
+                            title: '收起',
+                            'aria-label': '收起贾维斯设置',
+                            onClick: function () { setBrainGearOpen(false) }
+                          }, '\u00D7')),
+                        h('div', { className: 'dtb-jarvis-set-sec' }, '配色主题'),
+                        h('div', { className: 'dtb-jarvis-set-seg cols4', role: 'group', 'aria-label': '贾维斯配色主题' },
+                          [['stark', '青蓝'], ['apex', '粉紫'], ['gold', '琥珀'], ['crimson', '赤红']].map(function (tk) {
+                            return h('button', {
+                              key: 'jvsp-' + tk[0],
+                              type: 'button',
+                              className: 'dtb-jarvis-set-pill' + (jarvisSkin === tk[0] ? ' on' : ''),
+                              onClick: function () { chooseJarvisSkin(tk[0]) }
+                            }, tk[1])
+                          })),
+                        h('div', { className: 'dtb-jarvis-set-sec' }, '背景模式'),
+                        h('div', { className: 'dtb-jarvis-set-seg', role: 'group', 'aria-label': '贾维斯背景模式' },
+                          [['sync', '跟随脑图'], ['hud', '全息深空']].map(function (bm) {
+                            return h('button', {
+                              key: 'jvbgset-' + bm[0],
+                              type: 'button',
+                              className: 'dtb-jarvis-set-pill' + (jarvisBgMode === bm[0] ? ' on' : ''),
+                              onClick: function () { chooseJarvisBgMode(bm[0]) }
+                            }, bm[1])
+                          })),
+                        h('div', { className: 'dtb-jarvis-set-sep' }),
+                        h('div', { className: 'dtb-jarvis-set-slider' },
+                          h('div', { className: 'dtb-jarvis-set-slider-row' },
+                            h('span', {}, '整体亮度'),
+                            h('span', { className: 'dtb-jarvis-set-slider-val' }, Math.round((Number(jarvisPrefs.brightness) || 1) * 100) + '%')),
+                          h('input', {
+                            type: 'range', min: 0.5, max: 1.8, step: 0.05,
+                            value: Number(jarvisPrefs.brightness) || 1,
+                            onChange: function (e) { updateJarvisPrefs({ brightness: Number(e.target.value) }) }
+                          })),
+                        h('div', { className: 'dtb-jarvis-set-slider' },
+                          h('div', { className: 'dtb-jarvis-set-slider-row' },
+                            h('span', {}, '球心亮度'),
+                            h('span', { className: 'dtb-jarvis-set-slider-val' }, Math.round((Number(jarvisPrefs.coreGlow) || 1) * 100) + '%')),
+                          h('input', {
+                            type: 'range', min: 0.2, max: 1.8, step: 0.05,
+                            value: Number(jarvisPrefs.coreGlow) || 1,
+                            onChange: function (e) { updateJarvisPrefs({ coreGlow: Number(e.target.value) }) }
+                          })),
+                        h('div', { className: 'dtb-jarvis-set-slider' },
+                          h('div', { className: 'dtb-jarvis-set-slider-row' },
+                            h('span', {}, '动效速度'),
+                            h('span', { className: 'dtb-jarvis-set-slider-val' }, (Number(jarvisPrefs.animSpeed) || 1).toFixed(2) + 'x')),
+                          h('input', {
+                            type: 'range', min: 0.3, max: 2.0, step: 0.05,
+                            value: Number(jarvisPrefs.animSpeed) || 1,
+                            onChange: function (e) { updateJarvisPrefs({ animSpeed: Number(e.target.value) }) }
+                          })),
+                        h('div', { className: 'dtb-jarvis-set-sep' }),
+                        h('label', { className: 'dtb-jarvis-set-toggle' },
+                          h('span', {}, '运行时自动转到正面'),
+                          h('input', {
+                            type: 'checkbox',
+                            checked: jarvisPrefs.autoFocus !== false,
+                            onChange: function (e) { updateJarvisPrefs({ autoFocus: !!e.target.checked }) }
+                          })),
+                        h('label', { className: 'dtb-jarvis-set-toggle' },
+                          h('span', {}, '显示顶部轨道图例'),
+                          h('input', {
+                            type: 'checkbox',
+                            checked: jarvisPrefs.showLegend !== false,
+                            onChange: function (e) { updateJarvisPrefs({ showLegend: !!e.target.checked }) }
+                          })),
+                        h('label', { className: 'dtb-jarvis-set-toggle' },
+                          h('span', {}, '显示活跃节点名称标签'),
+                          h('input', {
+                            type: 'checkbox',
+                            checked: jarvisPrefs.showLabels !== false,
+                            onChange: function (e) { updateJarvisPrefs({ showLabels: !!e.target.checked }) }
+                          })),
+                        h('label', { className: 'dtb-jarvis-set-toggle' },
+                          h('span', {}, '显示所有工作区与会话名称'),
+                          h('input', {
+                            type: 'checkbox',
+                            checked: !!jarvisPrefs.showAllWsAndChats,
+                            onChange: function (e) { updateJarvisPrefs({ showAllWsAndChats: !!e.target.checked }) }
+                          })),
+                        jarvisBgMode === 'sync'
+                          ? h('label', { className: 'dtb-jarvis-set-toggle' },
+                              h('span', {}, '透明模式球域暗托底'),
+                              h('input', {
+                                type: 'checkbox',
+                                checked: jarvisPrefs.syncBackdropPad !== false,
+                                onChange: function (e) { updateJarvisPrefs({ syncBackdropPad: !!e.target.checked }) }
+                              }))
+                          : null,
+                        h('div', { className: 'dtb-jarvis-set-sep' }),
+                        h('div', { className: 'dtb-jarvis-set-actions' },
+                          h('button', {
+                            type: 'button',
+                            className: 'dtb-jarvis-set-pill',
+                            onClick: function () { setJarvisResetTick(function (v) { return v + 1 }) }
+                          }, '重置 3D 视角'),
+                          h('button', {
+                            type: 'button',
+                            className: 'dtb-jarvis-set-pill',
+                            onClick: resetJarvisPrefsAll
+                          }, '恢复默认')))
+                    : null))
+              return el
+            })()
+          : null
+        var isRelationGraph = !jarvisOpen && !brainMemoryGraph
+        var brainToolsBar = h('div', { className: 'dtb-brain-tools', onPointerDown: stopEvent, role: 'group', 'aria-label': '画布视图与工具' },
+          h('button', { className: 'dtb-brain-tool jarvis' + (jarvisOpen ? ' on' : ''),
+            type: 'button',
+            title: '贾维斯界面（Ctrl+Shift+J）：3D 中枢球、实时运行态与全息轨道',
+            'aria-label': '贾维斯界面',
+            'aria-pressed': jarvisOpen ? 'true' : 'false',
+            onClick: function () { selectBrainView('jarvis') } },
+            h('svg', { viewBox: '0 0 20 20', 'aria-hidden': 'true' },
+              h('circle', { cx: '10', cy: '10', r: '7.5', strokeDasharray: '3 2', opacity: '0.78' }),
+              h('circle', { cx: '10', cy: '10', r: '4.4', opacity: '0.9' }),
+              h('circle', { cx: '10', cy: '10', r: '1.8', fill: 'currentColor', stroke: 'none' }))),
+          h('button', { className: 'dtb-brain-tool relation-graph' + (isRelationGraph ? ' on' : ''),
+            type: 'button',
+            title: '关系图谱界面：工作区层级与会话关系脑图',
+            'aria-label': '关系图谱界面',
+            'aria-pressed': isRelationGraph ? 'true' : 'false',
+            onClick: function () { selectBrainView('relation') } },
+            h('svg', { viewBox: '0 0 20 20', 'aria-hidden': 'true' },
+              h('path', { d: 'M10 10L4.8 6.2M10 10L15.2 6.2M10 10V15.8', opacity: '0.8' }),
+              h('circle', { cx: '10', cy: '10', r: '2.4', fill: 'currentColor', stroke: 'none' }),
+              h('circle', { cx: '4.8', cy: '6.2', r: '1.7' }),
+              h('circle', { cx: '15.2', cy: '6.2', r: '1.7' }),
+              h('circle', { cx: '10', cy: '15.8', r: '1.7' }))),
+          h('button', { className: 'dtb-brain-tool memory-graph' + (brainMemoryGraph && !jarvisOpen ? ' on' : ''),
+            type: 'button',
+            title: '记忆图谱界面：DSH 记忆星轨知识图谱',
+            'aria-label': '记忆图谱界面',
+            'aria-pressed': brainMemoryGraph && !jarvisOpen ? 'true' : 'false',
+            onClick: function () { selectBrainView('memory') } },
+            h('svg', { viewBox: '0 0 20 20', 'aria-hidden': 'true' },
+              h('circle', { cx: '10', cy: '10', r: '2.3', fill: 'currentColor', stroke: 'none' }),
+              h('circle', { cx: '10', cy: '10', r: '5.5', strokeDasharray: '2.2 2.2' }),
+              h('circle', { cx: '10', cy: '10', r: '8.3', opacity: '0.55' }),
+              h('circle', { cx: '15.2', cy: '6.8', r: '1.3', fill: 'currentColor', stroke: 'none' }))),
+          h('span', { className: 'dtb-brain-tools-sep', 'aria-hidden': 'true' }),
+          h('button', { className: 'dtb-brain-tool' + (brainFullView ? ' on' : ''),
+            title: brainFullView ? '回到工作台：显示会话详情与回复详情' : '大屏视图：收起两栏，专注看整张图',
+            'aria-label': brainFullView ? '回到工作台' : '大屏视图',
+            'aria-pressed': brainFullView ? 'true' : 'false',
+            onClick: toggleBrainFullView },
+            h('svg', { viewBox: '0 0 20 20', 'aria-hidden': 'true' },
+              brainFullView
+                ? h('path', { d: 'M7 3H3v4M13 3h4v4M17 13v4h-4M3 13v4h4' })
+                : h('path', { d: 'M3 7V3h4M17 7V3h-4M17 13v4h-4M3 13v4h4' }))),
+          h('button', { className: 'dtb-brain-tool composer' + ((jarvisOpen ? jarvisMiniComposer : brainComposerOpen) ? ' on' : ''),
+            title: '中枢输入：一句话需求 / 模型 / 新建工作区 / 来源 / 文件',
+            'aria-label': '中枢输入',
+            'aria-expanded': (jarvisOpen ? jarvisMiniComposer : brainComposerOpen) ? 'true' : 'false',
+            'aria-haspopup': 'dialog',
+            onClick: function () {
+              if (jarvisOpen) {
+                setJarvisMiniComposer(!jarvisMiniComposer)
+              } else {
+                setBrainComposerOpen(!brainComposerOpen)
+              }
+              setBrainGearOpen(false)
+              setBrainBgMenu(null)
+            } },
+            h('svg', { viewBox: '0 0 20 20', 'aria-hidden': 'true' },
+              h('path', { d: 'M3.5 5.5A2 2 0 0 1 5.5 3.5h9a2 2 0 0 1 2 2v6.5a2 2 0 0 1-2 2H8.5L5 17v-3h-.5a1 1 0 0 1-1-1V5.5Z' }),
+              h('path', { d: 'M7 7.5h6M7 10.5h4' }))),
+          h('button', { className: 'dtb-brain-tool gear' + (brainGearOpen ? ' on' : ''),
+            title: jarvisOpen
+              ? '贾维斯设置：配色 / 背景模式 / 整体亮度 / 球心亮度 / 动效速度 / 自动转正 / 重置视角'
+              : brainMemoryGraph
+                ? '星轨设置：显示星轨环 / KEY 节点 / 紧凑度 / 透明度 / 节点大小'
+                : '画布设置：缩放 / 重置视野 / 动效 / 背景 / 旋转角度',
+            'aria-label': jarvisOpen ? '贾维斯设置' : brainMemoryGraph ? '星轨设置' : '画布设置',
+            'aria-expanded': brainGearOpen ? 'true' : 'false',
+            'aria-haspopup': 'dialog',
+            onClick: function () {
+              var next = !brainGearOpen
+              setBrainGearOpen(next)
+              setBrainBgMenu(null)
+              if (next) loadCockpitConfig()
+            } },
+            h('svg', { viewBox: '0 0 20 20', 'aria-hidden': 'true' },
+              h('path', { d: 'M3 5.5h5M12 5.5h5M3 10h9M16 10h1M3 14.5h3M10 14.5h7' }),
+              h('circle', { cx: '10', cy: '5.5', r: '1.8' }),
+              h('circle', { cx: '14', cy: '10', r: '1.8' }),
+              h('circle', { cx: '8', cy: '14.5', r: '1.8' }))),
+          h('button', {
+            className: 'dtb-brain-tool theme' + (brainTheme === 'app' ? ' on' : ''),
+            type: 'button',
+            title: brainTheme === 'app' ? '外观主题：手机 App（点击切回透明玻璃）' : '外观主题：透明玻璃（点击切换到手机 App）',
+            'aria-label': '切换外观主题',
+            'aria-pressed': brainTheme === 'app' ? 'true' : 'false',
+            onClick: toggleBrainTheme
+          },
+            brainTheme === 'app'
+              ? h('svg', { viewBox: '0 0 20 20', 'aria-hidden': 'true' },
+                  h('circle', { cx: '10', cy: '10', r: '6.5' }),
+                  h('path', { d: 'M10 3.5v13', strokeWidth: '1.6' }),
+                  h('path', { d: 'M10 3.5a6.5 6.5 0 0 1 0 13Z', fill: 'currentColor', stroke: 'none' }))
+              : h('svg', { viewBox: '0 0 20 20', 'aria-hidden': 'true' },
+                  h('path', { d: 'M10 2.6L16.4 10 10 17.4 3.6 10 10 2.6Z' }),
+                  h('path', { d: 'M10 6.2L13.2 10 10 13.8 6.8 10 10 6.2Z', opacity: '0.55' })))
+        )
         return h('div', {
-          className: 'dtb-brain' + (brainPaused || (neural && brainStill) ? ' paused' : '') + (calm ? ' calm' : '') + (side ? ' has-detail' : '') + (replyDock ? ' has-reply' : '') + (followDock ? ' has-follow' : '') + (brainFiles.length ? ' has-files' : '') + (brainBgMenu ? ' bg-menu-open' : '') + (brainGearOpen ? ' gear-open' : '') + (brainFullView ? ' full-brain' : '') + (brainComposerOpen ? ' composer-open' : '') + (brainSkin === 'gothic' || neural ? ' skin-gothic' : '') + (neural ? ' skin-neural' : '') + (fusion ? ' skin-fusion' : '') + (planet3d ? ' skin-orbital3d' : '') + (radial3d ? ' skin-cosmic-system' : '') + ' dtb-sphere-ui-' + brainSphereUI + ' dtb-bg-' + brainBg + ' dtb-flow-' + brainFlow,
+          className: 'dtb-brain' + (brainMemoryGraph ? ' dtb-jv-holo' : '') + ' dtb-jv-theme-' + jarvisSkin + ' dtb-jv-bg-' + jarvisBgMode + (brainPaused || (neural && brainStill) ? ' paused' : '') + (calm ? ' calm' : '') + (side ? ' has-detail' : '') + (replyDock ? ' has-reply' : '') + (followDock ? ' has-follow' : '') + (brainFiles.length ? ' has-files' : '') + (brainBgMenu ? ' bg-menu-open' : '') + (brainGearOpen ? ' gear-open' : '') + (brainFullView ? ' full-brain' : '') + (brainComposerOpen ? ' composer-open' : '') + (brainSkin === 'gothic' || neural ? ' skin-gothic' : '') + (neural ? ' skin-neural' : '') + (fusion ? ' skin-fusion' : '') + (planet3d ? ' skin-orbital3d' : '') + (radial3d ? ' skin-cosmic-system' : '') + ' dtb-sphere-ui-' + brainSphereUI + ' dtb-bg-' + brainBg + ' dtb-flow-' + brainFlow,
           ref: brainRef,
           /* 两栏宽度：左栏由分栏比例决定，右栏吃掉剩下的；脑图在左栏下方的网格里。
            * 右栏跨满三行，高度由容器给，不受左栏内容影响。 */
@@ -21062,22 +24376,31 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
               '.dtb-workspace-drag-hint,.dtb-memgraph')) return
             startBrainPanDrag(event, cx, cy, neural ? 54 * layout.neuralScale : 31)
           } },
+            brainMemoryGraph && !jarvisOpen ? h('div', { className: 'dtb-map-corner tl', 'aria-hidden': true }) : null,
+            brainMemoryGraph && !jarvisOpen ? h('div', { className: 'dtb-map-corner tr', 'aria-hidden': true }) : null,
+            brainMemoryGraph && !jarvisOpen ? h('div', { className: 'dtb-map-corner bl', 'aria-hidden': true }) : null,
+            brainMemoryGraph && !jarvisOpen ? h('div', { className: 'dtb-map-corner br', 'aria-hidden': true }) : null,
             brainMemoryGraph
               ? h(MemoryStarGraph, {
                   onOpenObsidian: openObsidianNoteFromGraph,
                   focusRootId: focusRootNow || '',
                   focusRootTitle: focusRootNow ? wsLabel(focusRootNow) : '',
+                  focusNote: memGraphFocusNote,
                   fullView: brainFullView,
                   settingsOpen: brainGearOpen,
                   onCloseSettings: function () { setBrainGearOpen(false) },
                   searchOpen: brainSearchOpen,
-                  onToggleSearch: setBrainSearchOpen
+                  onToggleSearch: setBrainSearchOpen,
+                  jarvisSkin: jarvisSkin,
+                  jarvisBgMode: jarvisBgMode,
+                  onChooseJarvisSkin: chooseJarvisSkin,
+                  onChooseJarvisBgMode: chooseJarvisBgMode
                 })
               : null,
             /* 节点搜索框贴在这块脑图的左上角：工作台缩小成左下那一格时，
              * 它跟着格子走，不再固定在大脑容器右上角。
              * 默认收起成一颗图标，点开才展开输入；有筛选词时图标亮起。 */
-            !brainMemoryGraph && neural ? (brainSearchOpen
+            !brainMemoryGraph && !jarvisOpen && neural ? (brainSearchOpen
               ? h('form', { className: 'dtb-neural-search', onPointerDown: stopEvent, onSubmit: function (event) {
                 event.preventDefault()
                 var found = drawItems.find(function (item) { return item.title.toLowerCase().indexOf(brainNodeSearch.trim().toLowerCase()) >= 0 })
@@ -21096,8 +24419,8 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                 onClick: function (event) { stopEvent(event); setBrainSearchOpen(true) }
               }, h('span', { 'aria-hidden': true }, '⌕'))) : null,
             /* 子脑图切换器贴在搜索框右侧（同一行），点一下展开候选。 */
-            brainMapTopRow,
-            brainMemoryGraph ? null : h('svg', {
+            jarvisOpen ? null : brainMapTopRow,
+            (brainMemoryGraph || jarvisOpen) ? null : h('svg', {
             className: 'dtb-brain-svg',
             role: 'img',
             'aria-label': '中枢、工作区与会话关系图',
@@ -21177,18 +24500,19 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           ),
             /* 设置框（大屏 / 齿轮）贴在脑图右上角：跟着地图这一格走，
              * 工作台缩小时它在左下那块的右上，不会跑去画布右上角。 */
-            brainFocusBar,
-            fusion || brainMemoryGraph ? brainToolsBar : null,
+            jarvisOpen ? null : brainFocusBar,
+            fusion || brainMemoryGraph || jarvisOpen ? brainToolsBar : null,
             /* 齿轮展开的面板也挂在地图里，正好落在设置框下面。 */
-            brainMemoryGraph ? null : brainGearPanel
-          ,brainComposerPanel
+            (brainMemoryGraph || jarvisOpen) ? null : brainGearPanel
+          ,jarvisOpen ? null : brainComposerPanel
+          ,jarvisOverlay
           ),
           /* 收起 / 只看今天 的时候 items 也会是空的，但那不是「没有工作区」，
            * 不能弹「从一个工作区开始」的空状态。 */
-          !brainMemoryGraph && !drawItems.length && !brainCoreCollapsed && !brainHideIdleToday ? h('div', { className: 'dtb-brain-empty' },
+          !brainMemoryGraph && !jarvisOpen && !drawItems.length && !brainCoreCollapsed && !brainHideIdleToday ? h('div', { className: 'dtb-brain-empty' },
             h('strong', {}, '从一个工作区开始'),
             h('p', {}, '在顶部添加工作区，让项目与会话在这里连接起来。')) : null,
-          brainMemoryGraph ? null : h('div', { className: 'dtb-brain-hint' },
+          (brainMemoryGraph || jarvisOpen) ? null : h('div', { className: 'dtb-brain-hint' },
             brainCoreCollapsed
               ? '全部工作区已收起 · 双击中枢或右键展开'
               : (brainHideIdleToday && !drawItems.length
@@ -21240,6 +24564,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           renderBrainWorkspaceMenu(),
           renderBrainCoreMenu(),
           renderBrainSessionMenu(),
+          renderJarvisMemMenu(),
           renderBrainNodeForkMenu(),
           renderBrainDoneMenu(),
           renderBrainDoneGuide(),

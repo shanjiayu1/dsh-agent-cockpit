@@ -13,7 +13,8 @@ import {
   writeCockpitConfig,
 } from '../lib/config.js'
 import { classifyWorkspaceRing, partitionRootsByRootDir, SHOW_OTHERS_LS_KEY } from '../lib/two-ring.js'
-import { createCockpitHttpHandler, COCKPIT_API_PREFIX } from '../lib/cockpit-http.js'
+import zlib from 'node:zlib'
+import { createCockpitHttpHandler, COCKPIT_API_PREFIX, extractToolsFromRegistry, collectHostTools } from '../lib/cockpit-http.js'
 
 function makeTempDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-cockpit-test-'))
@@ -280,6 +281,80 @@ test('cockpit-http：create-subfolder 安全建子目录与 pick-folder 起始�
     assert.equal(l1.getStatus(), 200)
     const names = l1.getJson().folders.map((f) => f.name)
     assert.deepEqual(names, ['新课题_2026', '已有项目A'])
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('cockpit-http：GET /tools 读取宿主已注册工具清单并去重排序', async () => {
+  const fakeSubReg = new Map([
+    ['wechat_send', { name: 'wechat_send', description: '发送微信', execute() {} }],
+    ['hub_recent_tasks', { name: 'hub_recent_tasks', description: '近期任务', execute() {} }],
+  ])
+  const fakeToolsSvc = {
+    list() {
+      return [
+        { name: 'read_file', description: '读取文件', execute() {} },
+        { name: 'hub_recent_tasks', description: '重复项应去重', execute() {} },
+      ]
+    },
+    included: [fakeSubReg],
+  }
+  const extracted = extractToolsFromRegistry(fakeToolsSvc)
+  assert.deepEqual(extracted.map((t) => t.name), ['hub_recent_tasks', 'read_file', 'wechat_send'])
+
+  const tmp = makeTempDir()
+  try {
+    const handler = createCockpitHttpHandler({
+      dshHome: tmp,
+      getTools: () => extractToolsFromRegistry(fakeToolsSvc),
+    })
+    let status = 0
+    let text = ''
+    const ok = await handler(
+      { method: 'GET', url: COCKPIT_API_PREFIX + '/tools', on() {}, destroy() {} },
+      { writeHead(code) { status = code }, end(chunk) { text = String(chunk || '') } },
+    )
+    assert.equal(ok, true)
+    assert.equal(status, 200)
+    const body = JSON.parse(text)
+    assert.equal(body.ok, true)
+    assert.equal(body.count, 3)
+    assert.deepEqual(body.tools.map((t) => t.name), ['hub_recent_tasks', 'read_file', 'wechat_send'])
+
+    // 验证 agents.list() + session.v4.jsonl.zstd request/header 双重回退提取
+    if (typeof zlib.zstdCompressSync === 'function') {
+      const zDir = path.join(tmp, 'sessions', '--demo--', 'session-demo')
+      fs.mkdirSync(zDir, { recursive: true })
+      const hdrLine = JSON.stringify({
+        event: {
+          type: 'request/header',
+          data: {
+            header: {
+              tools: [
+                { name: 'pwsh', description: '运行命令' },
+                { name: 'memory', description: '记忆读写' },
+                { name: 'r_run', description: '执行 R 代码' },
+              ],
+            },
+          },
+        },
+      }) + '\n'
+      fs.writeFileSync(path.join(zDir, 'session.v4.jsonl.zstd'), zlib.zstdCompressSync(Buffer.from(hdrLine, 'utf8')))
+      const fromAll = collectHostTools({
+        toolsSvc: {},
+        agentsSvc: {
+          list() {
+            return [{ session: { requestHeader() { return { tools: [{ name: 'wechat_recent_messages' }] } } } }]
+          },
+        },
+        dshHome: tmp,
+      })
+      assert.deepEqual(
+        fromAll.map((t) => t.name),
+        ['memory', 'pwsh', 'r_run', 'wechat_recent_messages'],
+      )
+    }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true })
   }

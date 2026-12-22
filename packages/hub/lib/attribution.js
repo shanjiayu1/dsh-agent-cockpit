@@ -19,12 +19,14 @@ import { routingScore, routingSignature, routingTerms } from './routing-relevanc
  * 阻断入口。
  */
 
-/* 归口是同步阻塞的：宿主默认模型常带 high 推理档，首字可能要 30 秒以上，
- * 所以超时和输出上限都按实测放宽；模型过慢时仍会回落到规则。 */
-const DEFAULT_TIMEOUT_MS = 60_000
-const DEFAULT_MAX_TOKENS = 1200
+/* 归口是同步阻塞的：分类 JSON 仅需约 150~300 tokens，收紧输出上限并默认
+ * 禁用深度思考（若线路不支持则自动降级重试），大幅降低首字延迟。 */
+const DEFAULT_TIMEOUT_MS = 45_000
+const DEFAULT_MAX_TOKENS = 450
 const MAX_CONTEXT_CHARS = 32_000
+const MAX_LLM_PAYLOAD_CHARS = 12_000
 const MAX_CANDIDATE_WORKSPACES = 16
+const RICH_WORKSPACE_TIER = 6
 const MAX_REQUIREMENT_CHARS = 4_000
 const MAX_REASON_CHARS = 200
 
@@ -327,14 +329,172 @@ export function validateModelAttribution(db, parsed, active, profiles = null) {
  * @param {{timeoutMs?:number, maxTokens?:number, llm?:object, profiles?:object}} [input]
  * @returns {Promise<{ok:boolean, attribution?:object, error?:string, route?:object, elapsedMs:number}>}
  */
+/**
+ * 将工作区画像压缩成发给模型的紧凑载荷：
+ * - 保留全部 16 个候选工作区（不降召回），按相关性分两档详情：
+ *   · 前 6 名（RICH_WORKSPACE_TIER）：保留 identity / 精简 memory & progress / 活跃卡细节；
+ *   · 第 7–16 名：保留核心标识（id/title/folder/identity/aliases/skills）与轻量卡片清单，去掉冗长记忆摘录。
+ * - 去除与 cards[].recent 重复的 workspace.recent 与空字段，压缩 recentPlacements 到 6 条，
+ *   把单次输入从 ~40 KB 降到 ~10–12 KB，显著加快模型首字与吞吐。
+ */
+export function compactPayloadForLlm(profiles, text, input = {}) {
+  const cleanCardRich = (card) => {
+    const out = {
+      taskId: card.taskId,
+      title: clip(card.title, 70),
+      state: card.state
+    }
+    if (card.locationConflict) {
+      out.workspaceId = card.workspaceId
+      out.sessionWorkspaceId = card.sessionWorkspaceId
+      out.locationConflict = true
+    }
+    const brief = clip(card.brief, 130)
+    if (brief && brief !== out.title) out.brief = brief
+    const recent = (card.recent || []).slice(-2).map((r) => clip(r, 110)).filter(Boolean)
+    if (recent.length) out.recent = recent
+    const progress = clip(card.progress, 110)
+    if (progress) out.progress = progress
+    const ev = (card.sessionEvidence || []).slice(0, 1).map((s) => clip(s, 140)).filter(Boolean)
+    if (ev.length) out.sessionEvidence = ev
+    return out
+  }
+
+  const cleanCardLite = (card) => {
+    const out = {
+      taskId: card.taskId,
+      title: clip(card.title, 60),
+      state: card.state
+    }
+    if (card.locationConflict) {
+      out.workspaceId = card.workspaceId
+      out.sessionWorkspaceId = card.sessionWorkspaceId
+      out.locationConflict = true
+    }
+    return out
+  }
+
+  let workspaces = (profiles.workspaces || []).map((ws, idx) => {
+    const rich = idx < RICH_WORKSPACE_TIER
+    const out = {
+      projectId: ws.projectId,
+      workspaceId: ws.workspaceId,
+      title: ws.title || ''
+    }
+    if (ws.folder && ws.folder !== ws.title) out.folder = ws.folder
+    if (ws.parentWorkspaceId) out.parentWorkspaceId = ws.parentWorkspaceId
+    if (ws.status && ws.status !== 'available') out.status = ws.status
+    const identity = clip(ws.identity, rich ? 140 : 90)
+    if (identity) out.identity = identity
+    if (ws.aliases && ws.aliases.length) out.aliases = ws.aliases.slice(0, 5)
+    if (ws.skills && ws.skills.length) out.skills = ws.skills.slice(0, rich ? 8 : 5)
+    if (ws.boundSources && ws.boundSources.length) out.boundSources = ws.boundSources.slice(0, 4)
+    if (rich) {
+      const memory = clip(ws.memory, 240)
+      if (memory) out.memory = memory
+      const progress = clip(ws.progress, 150)
+      if (progress) out.progress = progress
+      const hist = (ws.historicalTopics || []).slice(0, 2).map((h) => clip(h, 90)).filter(Boolean)
+      if (hist.length) out.historicalTopics = hist
+      const ev = (ws.sessionEvidence || []).slice(0, 1).map((s) => clip(s, 140)).filter(Boolean)
+      if (ev.length) out.sessionEvidence = ev
+      const cards = (ws.cards || []).slice(0, 6).map(cleanCardRich)
+      if (cards.length) out.cards = cards
+    } else {
+      const cards = (ws.cards || []).slice(0, 3).map(cleanCardLite)
+      if (cards.length) out.cards = cards
+    }
+    return out
+  })
+
+  const placements = (profiles.placements || []).slice(0, 6).map((p) => {
+    const item = {
+      text: clip(p.text, 60),
+      workspace: p.workspace,
+      projectId: p.projectId,
+      evidence: p.evidence
+    }
+    if (p.taskId) item.taskId = p.taskId
+    if (p.taskTitle) item.taskTitle = clip(p.taskTitle, 50)
+    return item
+  })
+
+  const rejected = (profiles.rejected || []).slice(0, 4).map((r) => ({
+    text: clip(r.text, 100),
+    note: clip(r.note, 100),
+    candidates: r.candidates || []
+  }))
+
+  const recentMessages = (input.recentMessages || []).slice(-4).map((m) => clip(m, 120)).filter(Boolean)
+
+  const buildObj = (wsList, plList) => ({
+    requirement: clip(text, MAX_REQUIREMENT_CHARS),
+    workspaces: wsList,
+    recentPlacements: plList,
+    rejectedPlacements: rejected,
+    ...(recentMessages.length ? { recentMessages } : {}),
+    coverage: profiles.coverage || null
+  })
+
+  let obj = buildObj(workspaces, placements)
+  if (JSON.stringify(obj).length > MAX_LLM_PAYLOAD_CHARS) {
+    // 二次兜底：先缩减富层工作区的记忆与卡片 recent，仍保留全部 16 个工作区
+    workspaces = workspaces.map((ws, idx) => {
+      if (idx >= RICH_WORKSPACE_TIER) return ws
+      const next = { ...ws }
+      if (next.memory) next.memory = clip(next.memory, 120)
+      delete next.progress
+      if (next.cards) next.cards = next.cards.slice(0, 4).map((c) => ({ ...c, recent: c.recent ? c.recent.slice(-1) : undefined }))
+      return next
+    })
+    obj = buildObj(workspaces, placements.slice(0, 4))
+  }
+  return obj
+}
+
+/** 本地是否已明显命中某个工作区标题/目录名/别名：命中时跳过慢速宿主会话全文检索。 */
+function hasStrongLocalMatch(db, query) {
+  const q = String(query || '').toLowerCase().trim()
+  if (!q) return false
+  try {
+    const projects = listProjects(db).filter((p) => p.state === 'active')
+    let hits = 0
+    for (const p of projects) {
+      const title = String(p.title || '').trim().toLowerCase()
+      const folder = folderName(p.rootPath).toLowerCase()
+      if ((title.length >= 2 && q.includes(title)) || (folder.length >= 2 && q.includes(folder))) {
+        hits += 1
+        if (hits > 1) return false // 命中多个工作区时仍需上下文消歧
+      }
+    }
+    return hits === 1
+  } catch {
+    return false
+  }
+}
+
 export async function attributeWithModel(db, ctx, textValue, input = {}) {
   const startedAt = Date.now()
   const text = String(textValue || '').trim()
-  const sessionEvidence = input.profiles ? {} : await searchRoutingSessions(ctx, text, input.signal)
+  const emit = typeof input.onProgress === 'function' ? input.onProgress : () => {}
+  const skipSessionSearch = Boolean(input.profiles) || hasStrongLocalMatch(db, text)
+  if (!skipSessionSearch) {
+    emit('searching_sessions', { label: '检索相关对话', detail: '只读检索宿主近期会话片段（450ms 超时降级）', stepStatus: 'active' })
+  }
+  const sessionEvidence = skipSessionSearch ? {} : await searchRoutingSessions(ctx, text, input.signal, { timeoutMs: 450 })
+  const evidenceCount = Object.keys(sessionEvidence || {}).length
+  emit('retrieving_cards', {
+    label: '构建工作区与卡片画像',
+    detail: evidenceCount ? `命中 ${evidenceCount} 个相关会话线索，正在汇总活跃卡片与记忆` : '汇总活跃工作区、未结束卡片与 KEY/MEMORY 摘录',
+    stepStatus: 'active'
+  })
   const profiles = input.profiles || buildWorkspaceProfiles(db, { text, memoriesRoot: input.memoriesRoot, sessionEvidence })
   if (!profiles.workspaces.length) {
     return { ok: false, error: '没有已登记的工作区', elapsedMs: Date.now() - startedAt }
   }
+  const cov = profiles.coverage || {}
+  const covText = `${profiles.workspaces.length} 个工作区` + (Number.isFinite(cov.visibleCards) ? ` · ${cov.visibleCards} 张活跃卡` : '')
+  emit('retrieving_cards', { label: '构建工作区与卡片画像', detail: covText, stepStatus: 'done' })
 
   const llm = input.llm || serviceOf(ctx, 'llm')
   if (!llm || typeof llm.prepareCall !== 'function') {
@@ -358,44 +518,67 @@ export async function attributeWithModel(db, ctx, textValue, input = {}) {
   if (typeof timer.unref === 'function') timer.unref()
 
   try {
-    const call = await llm.prepareCall(
-      {
-        provider: route.provider,
-        model: route.model,
-        /* 归口这步也按界面选的强度跑；route 没带就交给模型默认档位。 */
-        ...(route.effort ? { reasoningEffort: route.effort } : {}),
-        maxTokens: input.maxTokens || DEFAULT_MAX_TOKENS
-      },
-      signal
-    )
-    const payload = {
-      requirement: clip(text, MAX_REQUIREMENT_CHARS),
-      workspaces: profiles.workspaces,
-      recentPlacements: profiles.placements || [],
-      rejectedPlacements: profiles.rejected || [],
-      recentMessages: input.recentMessages || [],
-      coverage: profiles.coverage || null
-    }
-    let output = ''
-    for await (const chunk of call.stream({
-      ...call.config,
-      system: MODEL_SYSTEM,
-      purpose: 'hub-ingress-attribution',
-      signal,
-      messages: [
+    /* 归口分类不需要长思维链：未显式指定或为默认时强制关闭思考（off）提速，
+     * 若当前模型/网关拒绝 reasoningEffort 参数则自动去掉参数重试一次。 */
+    const preferredEffort = route.effort === 'low' || route.effort === 'off' ? route.effort : 'off'
+    emit('model_judging', {
+      label: '模型归口判定',
+      detail: `${route.provider}/${route.model} · 快速分类（分析 ${covText}）`,
+      route: { provider: route.provider, model: route.model, effort: preferredEffort },
+      stepStatus: 'active'
+    })
+    const payload = compactPayloadForLlm(profiles, text, input)
+    const runStream = async (useEffort) => {
+      const call = await llm.prepareCall(
         {
-          id: globalThis.crypto?.randomUUID?.() || randomUUID(),
-          role: 'user',
-          content: [{ type: 'text', text: JSON.stringify(payload) }],
-          source: { kind: 'dsh-super-hub-ingress' }
-        }
-      ]
-    })) {
-      if (chunk && chunk.type === 'text-delta' && typeof chunk.text === 'string') output += chunk.text
-      if (output.length > 8000) throw new Error('模型输出过长')
+          provider: route.provider,
+          model: route.model,
+          ...(useEffort ? { reasoningEffort: useEffort } : {}),
+          maxTokens: input.maxTokens || DEFAULT_MAX_TOKENS
+        },
+        signal
+      )
+      let buf = ''
+      for await (const chunk of call.stream({
+        ...call.config,
+        system: MODEL_SYSTEM,
+        purpose: 'hub-ingress-attribution',
+        signal,
+        messages: [
+          {
+            id: globalThis.crypto?.randomUUID?.() || randomUUID(),
+            role: 'user',
+            content: [{ type: 'text', text: JSON.stringify(payload) }],
+            source: { kind: 'dsh-super-hub-ingress' }
+          }
+        ]
+      })) {
+        if (chunk && chunk.type === 'text-delta' && typeof chunk.text === 'string') buf += chunk.text
+        if (buf.length > 8000) throw new Error('模型输出过长')
+      }
+      return buf
+    }
+
+    let output = ''
+    try {
+      output = await runStream(preferredEffort)
+    } catch (firstErr) {
+      if (signal.aborted || !preferredEffort) throw firstErr
+      // 部分网关/模型不支持 reasoningEffort='off'：仅对明显参数拒绝做一次无参降级重试
+      const msg = String((firstErr && firstErr.message) || firstErr)
+      if (/reason|effort|unsupported|invalid.*param|400/i.test(msg)) {
+        output = await runStream('')
+      } else {
+        throw firstErr
+      }
     }
 
     const parsed = extractJsonObject(output)
+    emit('checking_rules', {
+      label: '规则与冲突校验',
+      detail: `模型已返回（${output.length} 字符），正在核对位置冲突与驳回历史`,
+      stepStatus: 'active'
+    })
     const result = validateModelAttribution(db, parsed, profiles.active, profiles)
     const signature = routingSignature(text)
     const rejected = (profiles.rejected || []).find(item => (item.signature || routingSignature(item.text)) === signature)

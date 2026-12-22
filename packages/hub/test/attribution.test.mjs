@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { Readable } from 'node:stream'
 import test from 'node:test'
 
-import { attributeWithModel, buildWorkspaceProfiles } from '../lib/attribution.js'
+import { attributeWithModel, buildWorkspaceProfiles, compactPayloadForLlm } from '../lib/attribution.js'
 import { openHubDb } from '../lib/db.js'
 import { API_PREFIX, createHttpHandler } from '../lib/http.js'
 import { registerProject } from '../lib/identity.js'
@@ -367,7 +367,7 @@ test('画像包含职责卡、绑定技能、绑定渠道与已归档历史履�
   db.prepare('INSERT INTO skill_bindings(scope, scope_key, skill, position, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?)')
     .run('workspace', w2.workspaceId, 'crf-acrf-annotation', 0, 100, 100)
   db.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES('workspace_sources', ?)")
-    .run(JSON.stringify({ [w2.workspaceId]: [{ source: 'wecom', name: '贾新如', username: 'S:123' }] }))
+    .run(JSON.stringify({ [w2.workspaceId]: [{ source: 'wecom', name: '示例联系人', username: 'S:123' }] }))
 
   const archived = createTask(db, { projectId: w2.projectId, title: '病例计数_20261211审阅', requirement: '核查宫颈CIN2病例', now: 1600 })
   db.prepare("UPDATE tasks SET state = 'done', updated_at = 1700 WHERE task_id = ?").run(archived.task.id)
@@ -376,7 +376,7 @@ test('画像包含职责卡、绑定技能、绑定渠道与已归档历史履�
   const ws = profiles.workspaces.find((item) => item.workspaceId === w2.workspaceId)
   assert.equal(ws.identity, '负责临床试验病例计数与终点核查')
   assert.deepEqual(ws.skills, ['crf-acrf-annotation'])
-  assert.deepEqual(ws.boundSources, ['wecom:贾新如'])
+  assert.deepEqual(ws.boundSources, ['wecom:示例联系人'])
   assert.equal(ws.cards.length, 0)
   assert.ok(ws.historicalTopics.some((t) => t.includes('病例计数_20261211审阅')))
   assert.ok(profiles.workspaces.some((item) => item.workspaceId === w1.workspaceId))
@@ -397,4 +397,79 @@ test('工作区超过 16 个时按相关性粗排保留 Top 16', () => {
   const profiles = buildWorkspaceProfiles(db, { text: '修一下微信插件的转发' })
   assert.equal(profiles.workspaces.length, 16)
   assert.ok(profiles.workspaces.some((item) => item.projectId === targetProjectId))
+})
+
+test('判准 ask：直投会话、返回统一 delivery/project 并记归口历史，低置信度不误直投', async () => {
+  const { db, w2 } = setup()
+  const card = runningCard(db, w2.projectId, 'sess-ask-1', '初始需求：统计病例')
+  const ctx = fakeCtx({ action: 'ask', targetTaskId: card.id, confidence: 0.9, reason: '追问当前进度' })
+  const handler = createHttpHandler({ db, ctx, logger: { warn() {} }, now: () => 1800 })
+
+  const response = await call(handler, 'POST', `${API_PREFIX}/ingress`, { text: '现在统计到哪一步了？' })
+  assert.equal(response.status, 200)
+  assert.equal(response.json.decision.action, 'ask')
+  assert.equal(response.json.project.projectId, w2.projectId)
+  assert.equal(response.json.delivery.delivered, true)
+  assert.equal(response.json.delivery.sessionId, 'sess-ask-1')
+  assert.equal(ctx.prompts.length, 1)
+  assert.equal(ctx.prompts[0].content[0].text, '现在统计到哪一步了？')
+  assert.equal(listAttributionHistory(db).length, 1)
+
+  // 低置信 ask 不能静默直投，应进待确认队列并保留目标卡片候选
+  const lowCtx = fakeCtx({ action: 'ask', targetTaskId: card.id, confidence: 0.45, reason: '可能是追问' })
+  const lowHandler = createHttpHandler({ db, ctx: lowCtx, logger: { warn() {} }, now: () => 1850 })
+  const ambig = await call(lowHandler, 'POST', `${API_PREFIX}/ingress`, { text: '这个进展怎样' })
+  assert.equal(ambig.status, 409)
+  assert.equal(lowCtx.prompts.length, 0)
+  assert.equal(ambig.json.candidates[0].kind, 'task')
+  assert.equal(ambig.json.candidates[0].taskId, card.id)
+})
+
+test('归口提速：分层载荷保留全部 16 个工作区且压低体积；默认传 reasoningEffort=off 并支持参数拒绝降级', async () => {
+  const { db } = setup()
+  for (let i = 0; i < 18; i += 1) {
+    const proj = registerProject(db, {
+      workspaceId: `tier-${i}`,
+      rootPath: `C:\\work\\tier-${i}`,
+      title: `项目${i}`,
+      now: 200 + i
+    })
+    createTask(db, { projectId: proj.projectId, title: `任务${i}`, requirement: '详细描述'.repeat(60), now: 300 + i })
+  }
+  const profiles = buildWorkspaceProfiles(db, { text: '查一下项目5的进度' })
+  const compact = compactPayloadForLlm(profiles, '查一下项目5的进度')
+  assert.equal(compact.workspaces.length, 16)
+  assert.ok(!('recent' in compact.workspaces[0]), '去除与 cards[].recent 重复的 workspace.recent')
+  assert.ok(compact.workspaces[10].cards.length > 0 && !compact.workspaces[10].cards[0].brief, '7-16 层卡片保持轻量')
+  assert.ok(JSON.stringify(compact).length <= 12500)
+
+  const seenConfigs = []
+  let attempts = 0
+  const fallbackCtx = {
+    get(name) {
+      if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'p', model: 'm' }) }
+      if (name === 'llm') {
+        return {
+          prepareCall: async (config) => {
+            seenConfigs.push({ ...config })
+            attempts += 1
+            if (attempts === 1 && config.reasoningEffort === 'off') {
+              throw new Error('400 unsupported parameter reasoningEffort')
+            }
+            return {
+              config,
+              stream: async function* () {
+                yield { type: 'text-delta', text: JSON.stringify({ action: 'new', projectId: profiles.workspaces[0].projectId, confidence: 0.9, reason: '命中' }) }
+              }
+            }
+          }
+        }
+      }
+      return undefined
+    }
+  }
+  const judged = await attributeWithModel(db, fallbackCtx, '查一下项目5的进度')
+  assert.equal(judged.ok, true)
+  assert.equal(seenConfigs[0].reasoningEffort, 'off')
+  assert.equal(seenConfigs[1].reasoningEffort, undefined)
 })

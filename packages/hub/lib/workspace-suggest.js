@@ -52,7 +52,7 @@ export function suggestNewWorkspace(db, text, candidates = []) {
   let base = null
   let parentWorkspaceId = ''
   for (const item of candidates) {
-    if (!item || (item.kind !== 'project' && item.kind !== 'task')) continue
+    if (!item || (item.kind && item.kind !== 'project' && item.kind !== 'task')) continue
     const root = String(item.rootPath || '')
     if (!root) continue
     base = path.dirname(root)
