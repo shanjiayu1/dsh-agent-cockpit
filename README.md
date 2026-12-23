@@ -1,6 +1,6 @@
 # dsh-agent-cockpit
 
-**DSH Agent Cockpit** 是面向 [DeepSeek Harness (DSH)](https://github.com/deepseek-ai) 的一体化多工作区工作台插件，将 **中枢任务调度（hub）**、**脑图工作台与 JARVIS 3D 控制台（board）**、**分层项目记忆（memory）** 与 **目录作用域技能（skills）** 整合为单个零外部依赖插件包。
+**DSH Agent Cockpit** 是面向 [DeepSeek Harness (DSH)](https://github.com/deepseek-ai) 的一体化多智能体贾维斯控制工作台插件，将 **中枢任务调度（hub）**、**脑图工作台与 JARVIS 3D 控制台（board）**、**分层项目记忆（memory）** 与 **目录作用域技能（skills）** 整合为单个零外部依赖插件包。
 
 ---
 
