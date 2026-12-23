@@ -5126,6 +5126,40 @@ __cockpitCapture({
       }
       return false
     }
+    /* 贾维斯「记忆点」的内置数据源：中枢的已确认 KEY 记忆（/experience/key/<workspaceId>），
+     * 不依赖 dsh-obsidian-panel。每个 KEY 条目 → 一个记忆点；owners 让「正在运行的工作区」
+     * 能把记忆点点亮（和 drawItems 的 wIt.label 一样按标题的 slice(0,14) 小写来比）。 */
+    function jarvisKeyMemoryItems(rows) {
+      var out = [], seen = {}
+      ;(rows || []).forEach(function (row) {
+        if (!row || !row.data || !Array.isArray(row.data.entries)) return
+        var w = row.workspace || {}
+        var owners = []
+        function addOwner(t) {
+          t = String(t || '').trim().toLowerCase()
+          if (!t) return
+          if (owners.indexOf(t) < 0) owners.push(t)
+          var s = t.slice(0, 14)
+          if (owners.indexOf(s) < 0) owners.push(s)
+        }
+        addOwner(w.title); addOwner(w.alias); addOwner(row.data.title)
+        row.data.entries.forEach(function (entry) {
+          var text = String(entry || '').trim()
+          if (!text) return
+          var head = text.split('\n')[0] || ''
+          var sm = head.match(/\[summary:([^\]]*)\]/)
+          var label = sm ? String(sm[1]).trim() : String(head.replace(/\[id:[^\]]*\]\s*/i, '').replace(/\[[0-9-]+\]\s*/, '').trim())
+          if (!label) label = text
+          label = label.replace(/\s+/g, ' ').trim().slice(0, 18)
+          if (!label) return
+          var uniq = String(w.workspaceId || '') + '|' + text
+          if (seen[uniq]) return
+          seen[uniq] = 1
+          out.push({ label: label, path: '', rawPath: '', owners: owners.slice(), active: false })
+        })
+      })
+      return out
+    }
     function mgTheme(el) {
       var body = document.body
       var dark = !!(body && body.hasAttribute('data-ds-dark-theme'))
@@ -15003,6 +15037,27 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
         }, 900)
         // 刷新可用技能列表供第一排工具轨道展示
         try { if (!SKILL_INDEX.available || !SKILL_INDEX.available.length) refreshSkillCandidates() } catch (e) { /* 忽略 */ }
+        /* 贾维斯「记忆点」的主数据源：中枢已确认的 KEY 记忆（/experience/key/<workspaceId>），
+         * 不依赖 dsh-obsidian-panel。只有中枢这条链路也没数据时，才拿下面的 Obsidian 图谱兜底。 */
+        var hubKeyItems = null
+        var hubKeyLoad = (function () {
+          var list = Array.isArray(workspaces) ? workspaces : []
+          var pending = []
+          list.forEach(function (w) {
+            if (!w || !w.workspaceId) return
+            pending.push(hubFetch('/experience/key/' + encodeURIComponent(w.workspaceId))
+              .then(function (data) { return { workspace: w, data: data } })
+              .catch(function () { return null }))
+          })
+          if (!pending.length) return Promise.resolve([])
+          return Promise.all(pending).then(function (rows) {
+            if (!alive) return []
+            var items = jarvisKeyMemoryItems(rows)
+            hubKeyItems = items
+            if (items.length) setJarvisMemItems(items)
+            return items
+          })
+        })()
           // 拉取全部已创建 KEY 记忆（严格按 dsh-key 标签过滤，剔除工作区/中枢节点，不做 36 人为截断）
         fetch('/obsidian/api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'graph' }) })
           .then(function (r) { return r.json() })
@@ -15051,7 +15106,12 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                 }
               })
             }
-            setJarvisMemItems(out)
+            if (!out.length) return
+            hubKeyLoad.then(function (items) {
+              if (!alive) return
+              /* 中枢的 KEY 记忆已有数据 → 以它为准（真实记忆源）；只有它也没有时才用 Obsidian 图。 */
+              if (!items || !items.length) setJarvisMemItems(out)
+            })
           })
         fetch('/dsh-agent-cockpit/api/v1/tools', { cache: 'no-store' })
           .then(function (r) { return r && r.ok ? r.json() : null })

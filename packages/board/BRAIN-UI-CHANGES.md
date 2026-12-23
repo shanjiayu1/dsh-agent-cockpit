@@ -1,5 +1,10 @@
 # 大脑页面 UI 更新 · 0.34.0
 
+## 1.0.74 贾维斯「记忆点」改由中枢 KEY 记忆驱动（不再依赖 Obsidian 插件）
+
+- 贾维斯轨道上的记忆点主数据源改成中枢的已确认 KEY 记忆：逐工作区 `GET /experience/key/<workspaceId>`，每条 KEY 条目一个记忆点（label 取 `[summary:…]`，没有就用去掉 `[id:…]` `[日期]` 的正文首行；owners 含工作区标题，运行中会点亮该工作区的记忆点）。
+- Obsidian `/obsidian/api` 图谱降为「中枢也没有 KEY 数据」时的兜底；新用户不装 `dsh-obsidian-panel` 也能看到贾维斯记忆点。
+
 ## 1.0.73 记忆图谱接口缺失时给可读提示（新用户没装 Obsidian 插件）
 
 - 新用户（未安装 `dsh-obsidian-panel`）点「记忆图谱」时 `/obsidian/api` 返回 404 空响应，之前直接 `r.json()` 会抛 `Unexpected end of JSON input`。现在先检查 HTTP 状态与响应体：404/501 → 提示「记忆图谱需要安装并启用 Obsidian 笔记面板（dsh-obsidian-panel）插件」；其余 HTTP 错误、空响应、非 JSON 也都给能看懂的话，不再把原始解析错误甩给用户。
