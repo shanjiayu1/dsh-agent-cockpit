@@ -6,7 +6,7 @@ import { latestAssignment } from './assignments.js'
 import { extractJsonObject } from './llm-probe.js'
 import { recentPlacements, rejectedPlacements } from './attribution-history.js'
 import { retrieveRoutingCards, routingNodes, searchRoutingSessions, currentSessionLocation, workspaceSkillsMap, workspaceSourcesMap, archivedTopicsByProject } from './routing-context.js'
-import { routingScore, routingSignature, routingTerms } from './routing-relevance.js'
+import { routingIdfScore, routingScore, routingSignature, routingTerms } from './routing-relevance.js'
 
 /**
  * 需求归口的模型判定。
@@ -33,7 +33,7 @@ const MAX_REASON_CHARS = 200
 export const MODEL_SYSTEM = [
   '你是需求归口判定器。给定一句新需求、若干工作区的功能画像，以及每个工作区最近的卡片（cards），判断这句话是：',
   'append = 修改/补充已有卡片的需求；ask = 对已有卡片的追问（问进度、问结果、要求解释，不改变需求）；new = 独立交付；serial = 明确等已有任务完成后再做的新交付；parallel = 明确与已有任务同时开展的新交付；ignore = 不建卡（闲聊、确认、感谢、表情、与工作无关或信息不足以行动）。',
-  '工作区画像里的 identity（职责卡）、skills（绑定技能）、boundSources（绑定渠道联系人/群）、historicalTopics（已归档任务的纯文本历史履历，仅作工作区画像参考、不可作为 append/ask 目标）和 cards[].recent 用来概括它在做什么。',
+  '工作区画像里的 identity（职责卡）、skills（绑定技能）、boundSources（绑定渠道联系人/群）、historicalTopics（已归档任务的纯文本历史履历，仅作工作区画像参考、不可作为 append/ask 目标）和 cards[].recent 用来概括它在做什么。若输入带 source/sender，优先对照各工作区的 boundSources 及 memory/progress 里提到该联系人的项目。',
   'recentPlacements 是最近已经落过卡的「需求原文 → 工作区」记录，同义说法优先参考它。',
   '优先使用 evidence=human-confirmed 的人工确认记录；unconfirmed-prediction 只是历史猜测，不是用户认可。',
   'rejectedPlacements 是驳回记录：参考原文和备注避免重犯；普通驳回不代表所有候选工作区都错，不能编造正确去处。',
@@ -152,13 +152,40 @@ export function buildWorkspaceProfiles(db, input = {}) {
   if (!active.length) return { workspaces: [], active }
   const aliases = db.prepare('SELECT alias, project_id FROM project_aliases').all()
   const query = input.text || ''
-  const retrieved = retrieveRoutingCards(db, query, input)
-  const nodes = routingNodes(db, input.memoriesRoot, query)
+  const senderText = String(input.sender || '').trim()
+  const usernameText = String(input.username || '').trim()
+  const sourceKey = String(input.source || '').trim().toLowerCase()
+  const retrievalQuery = senderText ? `${query}\n${senderText}` : query
+  const terms = routingTerms(retrievalQuery)
+  const retrieved = retrieveRoutingCards(db, retrievalQuery, input)
+  const nodes = routingNodes(db, input.memoriesRoot, terms)
   const skillsByWs = workspaceSkillsMap(db)
   const sourcesByWs = workspaceSourcesMap(db)
-  const archivedByProject = archivedTopicsByProject(db, query)
-  const placements = recentPlacements(db, { query, limit: 12 })
+  const archivedByProject = archivedTopicsByProject(db, retrievalQuery)
+  const placements = recentPlacements(db, { query: retrievalQuery, limit: 12 })
   const placementProjectIds = new Set(placements.map((item) => item.projectId).filter(Boolean))
+  /* 读取原始 workspace_sources 以便精确比对 username 与 sender 名称。 */
+  let rawWorkspaceSources = {}
+  try {
+    const rawRow = db.prepare("SELECT value FROM meta WHERE key = 'workspace_sources'").get()
+    const parsed = rawRow && rawRow.value ? JSON.parse(rawRow.value) : null
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) rawWorkspaceSources = parsed
+  } catch { /* 忽略格式异常 */ }
+  const senderLower = senderText.toLowerCase()
+  const usernameLower = usernameText.toLowerCase()
+  const isBoundSourceMatch = (wsId) => {
+    if (!senderLower && !usernameLower) return false
+    const entries = rawWorkspaceSources[wsId]
+    if (!Array.isArray(entries) || !entries.length) return false
+    return entries.some((e) => {
+      if (!e) return false
+      const eSrc = String(e.source || '').toLowerCase()
+      if (sourceKey && eSrc && eSrc !== sourceKey) return false
+      const eUser = String(e.username || '').toLowerCase()
+      const eName = String(e.name || '').toLowerCase()
+      return (usernameLower && eUser && eUser === usernameLower) || (senderLower && eName && eName === senderLower)
+    })
+  }
   /* 会话证据按工作区聚合：没有卡片的工作区也能看到相关对话片段。 */
   const evidenceByWorkspace = {}
   for (const [sessionId, snippets] of Object.entries(input.sessionEvidence || {})) {
@@ -196,23 +223,32 @@ export function buildWorkspaceProfiles(db, input = {}) {
     }
   })
 
-  /* 工作区数量较多时，先按本地相关性粗排保留 Top 16，减少上下文噪声并加快模型推理。 */
+  /* 工作区数量较多时，先按 IDF 相关性 + 绑定联系人粗排保留 Top 16，减少上下文噪声并加快模型推理。 */
   if (workspaces.length > MAX_CANDIDATE_WORKSPACES) {
-    const terms = routingTerms(query)
-    const cardScoreByProject = new Map()
-    for (const item of retrieved.cards) {
-      const prev = cardScoreByProject.get(item.projectId) || 0
-      if (item.score > prev) cardScoreByProject.set(item.projectId, item.score)
+    const blobs = workspaces.map((ws) => [
+      ws.title, ws.folder, ws.identity,
+      ...(ws.aliases || []), ...(ws.skills || []), ...(ws.boundSources || []),
+      ws.memory, ws.progress, ...(ws.historicalTopics || []), ...(ws.sessionEvidence || [])
+    ].filter(Boolean).join('\n').toLowerCase())
+    const cardBlobs = workspaces.map((ws) => (ws.cards || []).map((c) => [
+      c.title, c.brief, c.progress, ...(c.recent || []), ...(c.sessionEvidence || [])
+    ].filter(Boolean).join('\n')).join('\n').toLowerCase())
+    const docFreq = new Map()
+    for (let i = 0; i < workspaces.length; i++) {
+      const combined = blobs[i] + '\n' + cardBlobs[i]
+      for (const term of terms) {
+        if (combined.includes(term)) docFreq.set(term, (docFreq.get(term) || 0) + 1)
+      }
     }
+    const nDocs = workspaces.length
     const scored = workspaces.map((ws, index) => {
-      const textBlob = [
-        ws.title, ws.folder, ws.identity,
-        ...(ws.aliases || []), ...(ws.skills || []), ...(ws.boundSources || []),
-        ws.memory, ws.progress, ...(ws.historicalTopics || []), ...(ws.sessionEvidence || [])
-      ].filter(Boolean).join('\n')
-      let score = routingScore(terms, textBlob)
-      score += (cardScoreByProject.get(ws.projectId) || 0)
-      if (ws.cards.length) score += 2
+      let score = routingIdfScore(terms, blobs[index], docFreq, nDocs)
+      /* 卡片得分上限封顶，防止多张无关活跃卡靠泛化词刷分把 0 活跃卡但记忆精准命中的工作区挤出 Top 16。 */
+      const cardIdf = Math.min(24, routingIdfScore(terms, cardBlobs[index], docFreq, nDocs) * 0.7)
+      score += cardIdf
+      if (isBoundSourceMatch(ws.workspaceId)) score += 45
+      else if (senderLower.length >= 2 && blobs[index].includes(senderLower)) score += 20
+      if (ws.cards.length) score += 1.5
       if (ws.sessionEvidence.length) score += 4
       if (placementProjectIds.has(ws.projectId)) score += 6
       return { ws, score, index }
@@ -392,7 +428,8 @@ export function compactPayloadForLlm(profiles, text, input = {}) {
     if (rich) {
       const memory = clip(ws.memory, 240)
       if (memory) out.memory = memory
-      const progress = clip(ws.progress, 150)
+      /* 没有 KEY 记忆时，MEMORY.md（progress）就是工作区最核心的业务画像，保留更完整的摘录。 */
+      const progress = clip(ws.progress, memory ? 150 : 240)
       if (progress) out.progress = progress
       const hist = (ws.historicalTopics || []).slice(0, 2).map((h) => clip(h, 90)).filter(Boolean)
       if (hist.length) out.historicalTopics = hist
@@ -401,6 +438,10 @@ export function compactPayloadForLlm(profiles, text, input = {}) {
       const cards = (ws.cards || []).slice(0, 6).map(cleanCardRich)
       if (cards.length) out.cards = cards
     } else {
+      if (!identity) {
+        const briefMem = clip(ws.memory || ws.progress, 90)
+        if (briefMem) out.memory = briefMem
+      }
       const cards = (ws.cards || []).slice(0, 3).map(cleanCardLite)
       if (cards.length) out.cards = cards
     }
@@ -427,8 +468,13 @@ export function compactPayloadForLlm(profiles, text, input = {}) {
 
   const recentMessages = (input.recentMessages || []).slice(-4).map((m) => clip(m, 120)).filter(Boolean)
 
+  const sourceVal = String(input.source || '').trim().slice(0, 40)
+  const senderVal = String(input.sender || '').trim().slice(0, 80)
+
   const buildObj = (wsList, plList) => ({
     requirement: clip(text, MAX_REQUIREMENT_CHARS),
+    ...(sourceVal ? { source: sourceVal } : {}),
+    ...(senderVal ? { sender: senderVal } : {}),
     workspaces: wsList,
     recentPlacements: plList,
     rejectedPlacements: rejected,
@@ -438,12 +484,17 @@ export function compactPayloadForLlm(profiles, text, input = {}) {
 
   let obj = buildObj(workspaces, placements)
   if (JSON.stringify(obj).length > MAX_LLM_PAYLOAD_CHARS) {
-    // 二次兜底：先缩减富层工作区的记忆与卡片 recent，仍保留全部 16 个工作区
+    // 二次兜底：先缩减富层工作区的记忆与卡片 recent，仍保留全部 16 个工作区；
+    // 无 KEY 记忆（memory 为空）时必须保留 progress（MEMORY.md），避免 0 卡工作区丢失唯一业务线索。
     workspaces = workspaces.map((ws, idx) => {
       if (idx >= RICH_WORKSPACE_TIER) return ws
       const next = { ...ws }
-      if (next.memory) next.memory = clip(next.memory, 120)
-      delete next.progress
+      if (next.memory) {
+        next.memory = clip(next.memory, 120)
+        delete next.progress
+      } else if (next.progress) {
+        next.progress = clip(next.progress, 180)
+      }
       if (next.cards) next.cards = next.cards.slice(0, 4).map((c) => ({ ...c, recent: c.recent ? c.recent.slice(-1) : undefined }))
       return next
     })
@@ -488,7 +539,14 @@ export async function attributeWithModel(db, ctx, textValue, input = {}) {
     detail: evidenceCount ? `命中 ${evidenceCount} 个相关会话线索，正在汇总活跃卡片与记忆` : '汇总活跃工作区、未结束卡片与 KEY/MEMORY 摘录',
     stepStatus: 'active'
   })
-  const profiles = input.profiles || buildWorkspaceProfiles(db, { text, memoriesRoot: input.memoriesRoot, sessionEvidence })
+  const profiles = input.profiles || buildWorkspaceProfiles(db, {
+    text,
+    source: input.source,
+    sender: input.sender,
+    username: input.username,
+    memoriesRoot: input.memoriesRoot,
+    sessionEvidence
+  })
   if (!profiles.workspaces.length) {
     return { ok: false, error: '没有已登记的工作区', elapsedMs: Date.now() - startedAt }
   }

@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { isSessionArchived } from './archived-sessions.js'
 import { markOutgoing } from './echo-guard.js'
 import { resolveTaskSkills } from './skills.js'
+import { emitTaskEvent } from './task-events.js'
 
 const CHANNEL_LABELS = {
   wecom: '企业微信',
@@ -432,11 +433,33 @@ export async function launchTask({ db, ctx, ledger, taskId, logger = console, wo
     return { ok: false, error: '派发失败: ' + String((error && error.message) || error), sessionId }
   }
 
+  let launchReceipt = null
   try {
     ledger.bindSessionTask(db, { taskId: id, sessionId, assignmentId: claim.assignmentId, actor: 'hub-auto' })
-    ledger.launchReport(db, { taskId: id, sessionId, assignmentId: claim.assignmentId, status: 'started', ok: true })
+    launchReceipt = ledger.launchReport(db, { taskId: id, sessionId, assignmentId: claim.assignmentId, status: 'started', ok: true })
   } catch (error) {
     logger.warn?.(`[hub-launch] 绑定会话失败: ${String((error && error.message) || error)}`)
+  }
+  // 宿主自动启动路径（看板外）：不经过 HTTP onTaskCommand，这里补发语音播报事件。
+  if (launchReceipt && launchReceipt.status === 'started') {
+    let latestRequirement = ''
+    try {
+      const items = ledger.listRequirements(db, id) || []
+      for (let i = items.length - 1; i >= 0; i--) {
+        const text = String((items[i] && items[i].text) || '').trim()
+        if (text) { latestRequirement = text.slice(0, 500); break }
+      }
+    } catch { /* 取不到则由 TTS 端回退到标题 */ }
+    try {
+      emitTaskEvent({
+        kind: 'task-start',
+        taskId: id,
+        title: String((launchReceipt.task && launchReceipt.task.title) || task.title || ''),
+        requirement: latestRequirement,
+        assignmentId: String((launchReceipt.assignment && launchReceipt.assignment.id) || claim.assignmentId || ''),
+        at: Date.now()
+      })
+    } catch { /* 播报失败不影响启动 */ }
   }
 
   /* 启动成功后回写 launchedAt（2026-12-14）。

@@ -24,8 +24,13 @@ function memoryText(root, directory, file, query, limit) {
     if (!stat.isFile()) return ''
     const buffer = Buffer.alloc(Math.min(stat.size, 24000))
     fs.readSync(fd, buffer, 0, buffer.length, file === 'MEMORY.md' ? Math.max(0, stat.size - buffer.length) : 0)
-    const chunks = buffer.toString('utf8').split(/\n\s*\n/)
-    const ranked = chunks.map((text, index) => ({ text, index, score: routingScore(query, text) }))
+    /* KEY.md 与 MEMORY.md 的条目以 § 分隔（无空行）；同时兼容空行分段，避免整份文件被当成 1 块后截断丢掉末尾最新条目。 */
+    const chunks = buffer.toString('utf8')
+      .split(/\r?\n\s*§\s*\r?\n|\r?\n\s*\r?\n/)
+      .map(s => s.trim())
+      .filter(Boolean)
+    const terms = Array.isArray(query) ? query : routingTerms(query)
+    const ranked = chunks.map((text, index) => ({ text, index, score: routingScore(terms, text) }))
       .sort((a, b) => b.score - a.score || b.index - a.index)
     return ranked.slice(0, 3).map(item => item.text).join('\n').slice(0, limit)
   } catch { return '' } finally { if (fd !== undefined) fs.closeSync(fd) }
@@ -33,12 +38,13 @@ function memoryText(root, directory, file, query, limit) {
 
 export function routingNodes(db, memoriesRoot, query) {
   const nodes = db.prepare('SELECT * FROM workspace_nodes').all()
+  const terms = Array.isArray(query) ? query : routingTerms(query)
   return new Map(nodes.map(node => [node.workspace_id, {
     workspaceId: node.workspace_id, parentWorkspaceId: node.parent_id || '',
     status: node.status, title: node.title,
     identity: String(node.identity || '').replace(/\s+/g, ' ').trim().slice(0, 200),
-    key: memoryText(memoriesRoot, node.memory_dir_name, 'KEY.md', query, 550),
-    progress: memoryText(memoriesRoot, node.memory_dir_name, 'MEMORY.md', query, 350)
+    key: memoryText(memoriesRoot, node.memory_dir_name, 'KEY.md', terms, 550),
+    progress: memoryText(memoriesRoot, node.memory_dir_name, 'MEMORY.md', terms, 450)
   }]))
 }
 

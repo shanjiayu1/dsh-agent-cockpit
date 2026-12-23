@@ -2458,14 +2458,14 @@ __cockpitCapture({
         include(scene.cx, scene.cy, coreR, coreR)
       }
       if (!Number.isFinite(minX)) return { x: 0, y: 0, k: 1 }
-      var padX = 28
-      var padY = 24
+      var padX = 44
+      var padY = 42
       var spanW = Math.max(80, maxX - minX)
       var spanH = Math.max(80, maxY - minY)
       var availW = Math.max(200, W - padX * 2)
       var availH = Math.max(200, H - padY * 2)
       var rawK = Math.min(availW / spanW, availH / spanH)
-      var k = Math.max(BRAIN_ZOOM_MIN, Math.min(5.2, rawK))
+      var k = Math.max(BRAIN_ZOOM_MIN, Math.min(1.85, rawK))
       var midX = (minX + maxX) / 2
       var midY = (minY + maxY) / 2
       return { x: W / 2 - midX * k, y: H / 2 - midY * k, k: k }
@@ -3231,7 +3231,7 @@ __cockpitCapture({
       '.dtb-brain-svg{position:absolute;inset:0;width:100%;height:100%;display:block;user-select:none;-webkit-user-select:none}',
       /* 脑图容器：真正的裁剪层。SVG 自己在里面铺满，拖动溢出的节点会被这层
        * overflow:hidden 裁掉，不会跑进两栏或回复详情框。 */
-      '.dtb-brain-map{position:absolute;inset:0;overflow:hidden;border-radius:12px;box-sizing:border-box}',
+      '.dtb-brain-map{position:absolute;inset:0;overflow:hidden;border-radius:12px;box-sizing:border-box;container-type:inline-size;container-name:dtb-map}',
       '.dtb-brain text,.dtb-brain-title,.dtb-brain-label{user-select:none;-webkit-user-select:none}',
       '.dtb-brain-edge{stroke:rgba(122,162,247,.28);stroke-width:1}',
       '.dtb-brain-orbit{fill:none;stroke:rgba(122,162,247,.17);stroke-width:1}',
@@ -4084,6 +4084,27 @@ __cockpitCapture({
       '.dtb-brain .dtb-brain-cards .dtb-ingress-pick:hover:not(:disabled){background:rgba(120,210,240,.18)!important;border-color:rgba(120,226,255,.5)!important}',
       '.dtb-brain .dtb-brain-cards .dtb-pending .dtb-src-time,.dtb-brain .dtb-brain-cards .dtb-pending .dtb-src-key{color:rgba(200,226,238,.62)}',
       '.dtb-brain .dtb-brain-cards .dtb-pending .dtb-src-name{color:#9fd8ec}',
+      '.dtb-pending-picker{margin-top:8px;padding:9px 10px;border-radius:10px;border:1px solid var(--dtb-glass-edge-top,rgba(120,210,240,.34));background:color-mix(in srgb,var(--dtb-glass-tint,#0b2233) 64%,rgba(4,14,22,.78));backdrop-filter:blur(12px);display:flex;flex-direction:column;gap:8px;font-size:11px;color:#dff2fb}',
+      '.dtb-pending-picker-sec{display:flex;flex-direction:column;gap:5px}',
+      '.dtb-pending-picker-row{display:flex;align-items:center;justify-content:space-between;gap:6px}',
+      '.dtb-pending-picker-lbl{font-size:10px;font-weight:600;color:rgba(186,230,253,.78);letter-spacing:.04em}',
+      '.dtb-pending-chipbar{display:flex;flex-wrap:wrap;align-items:center;gap:5px}',
+      '.dtb-pending-chipbar .dtb-brain-focuschip{max-width:142px;height:24px;line-height:22px;padding:0 9px;font-size:11px}',
+      '.dtb-pending-chipbar .dtb-brain-focuschip.create{border-style:dashed;border-color:rgba(251,191,36,.52);background:rgba(251,191,36,.08);color:#fde68a}',
+      '.dtb-pending-chipbar .dtb-brain-focuschip.create.on{border-style:solid;border-color:#fbbf24;background:rgba(251,191,36,.22);color:#fffbeb}',
+      '.dtb-pending-chipmenu{margin-top:2px;max-height:190px;overflow:auto;padding:5px;border:1px solid var(--dtb-glass-edge-top,rgba(56,214,251,.32));border-radius:9px;background:color-mix(in srgb,var(--dtb-glass-tint,#0b2233) 82%,rgba(4,14,22,.92));box-shadow:0 8px 20px rgba(0,0,0,.35);display:flex;flex-direction:column;gap:2px}',
+      '.dtb-pending-chipmenu .dtb-brain-focusopt{padding:5px 8px;font-size:11px;line-height:17px}',
+      '.dtb-pending-picker-input{width:100%;box-sizing:border-box;height:26px;padding:0 8px;border-radius:7px;border:1px solid rgba(134,204,226,.3);background:rgba(3,14,24,.78);color:#eef9ff;font:inherit;font-size:11px;outline:none}',
+      '.dtb-pending-picker-input:focus{border-color:rgba(95,222,236,.75)}',
+      '.dtb-pending-picker-hint{font-size:10px;color:rgba(186,230,253,.66);word-break:break-all;line-height:1.35}',
+      '.dtb-pending-picker-err{font-size:10px;color:#fca5a5}',
+      '.dtb-pending-picker-foot{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin-top:2px}',
+      '.dtb-theme-app .dtb-pending-picker{background:var(--dtb-card,#fff);border-color:var(--dtb-ink,#1e293b);color:var(--dtb-ink,#1e293b);backdrop-filter:none;-webkit-backdrop-filter:none}',
+      '.dtb-theme-app .dtb-pending-picker-lbl,.dtb-theme-app .dtb-pending-picker-hint{color:var(--dtb-ink-2,#475569)}',
+      '.dtb-theme-app .dtb-pending-chipbar .dtb-brain-focuschip.create{background:var(--dtb-paper-deep,#f8fafc);border-color:var(--dtb-ink,#1e293b);color:var(--dtb-ink,#1e293b)}',
+      '.dtb-theme-app .dtb-pending-chipbar .dtb-brain-focuschip.create.on{background:var(--dtb-accent,#fbbf24);color:var(--dtb-ink,#0f172a)}',
+      '.dtb-theme-app .dtb-pending-chipmenu{background:var(--dtb-card,#fff);border-color:var(--dtb-ink,#1e293b);box-shadow:var(--dtb-shadow-sm)}',
+      '.dtb-theme-app .dtb-pending-picker-input{background:#fff;border-color:var(--dtb-ink-3,#cbd5e1);color:var(--dtb-ink,#0f172a)}',
       '.dtb-brain .dtb-ingress-input{background:rgba(3,17,28,.24)!important;border:1px solid rgba(134,204,226,.24)!important;border-radius:9px!important;color:#edf8ff;font-family:inherit;font-size:13px;box-shadow:inset 0 1px 2px rgba(0,0,0,.06)}.dtb-brain :is(.dtb-ingress-input,.dtb-brain-follow-input)::placeholder{color:rgba(207,229,240,.58)}.dtb-brain :is(.dtb-ingress-input,.dtb-brain-follow-input):focus{border-color:rgba(95,222,236,.7)!important;box-shadow:0 0 0 2px rgba(95,222,236,.08)}',
       '.dtb-brain :is(.dtb-ingress-send,.dtb-brain-follow-send){height:34px;border:1px solid rgba(100,217,233,.4)!important;border-radius:9px;background:rgba(67,191,208,.13)!important;color:#bcf4fa!important}.dtb-brain .dtb-brain-replybox-head{border-bottom-color:var(--dtb-glass-edge)}.dtb-brain .dtb-brain-chain>.dtb-brain-side-label{background:transparent!important;backdrop-filter:none!important}',
       /* 追问框的玻璃边：外圈是遮罩裁出的 1px 渐变描边（左上冷白 → 右下淡紫），
@@ -4943,6 +4964,9 @@ __cockpitCapture({
       '.dtb-jarvis-composer-host .dtb-brain-composer .dtb-src-select,.dtb-jarvis-composer-host .dtb-brain-composer .dtb-ingress-effort{background:rgba(4,20,36,.84)!important;border-color:rgba(56,189,248,.28)!important;color:#e0f2fe!important}',
       '.dtb-jarvis-composer-host .dtb-brain-composer .dtb-ingress-result{display:none!important}',
       '@media (max-width:780px){.dtb-jarvis-head{padding-right:18px}.dtb-jarvis-side-col{width:100%;min-width:0}.dtb-jarvis-core-caption{display:none}}',
+      /* 笔记本分栏/小画布自适应：按 .dtb-brain-map 自身实际宽度触发，避免固定 padding-right 与 left:218px 撞车 */
+      '@container dtb-map (max-width:560px){.dtb-jarvis-mini-bar{padding:42px 10px 4px 10px;padding-right:10px;gap:5px}.dtb-jarvis-head{padding:42px 12px 8px 12px;flex-wrap:wrap;gap:6px}.dtb-jarvis-settings{top:44px;right:10px;width:min(244px,calc(100% - 20px));max-height:calc(100% - 54px);padding:10px 11px;gap:7px}.dtb-jarvis-legend{left:8px;right:8px;top:4px;gap:6px;padding:3px 7px;font-size:9px}.dtb-jarvis-side-col{width:min(210px,calc(100% - 16px));min-width:0}.dtb-brain-toprow,.dtb-brain-toprow.compact{left:10px;top:44px;max-width:calc(100% - 20px)}.dtb-brain-focusbar,.dtb-brain-focusbar.compact{left:10px;top:78px;max-width:calc(100% - 20px)}.dtb-brain-bgwrap{min-width:0!important;width:min(240px,calc(100% - 20px));max-height:calc(100% - 56px)}}',
+      '@media (max-height:780px){.dtb-jarvis-settings{gap:6px;padding:9px 11px;max-height:calc(100% - 54px)}}',
       '.dtb-memgraph{position:absolute;inset:0;z-index:3;overflow:hidden}',
       '.dtb-memgraph-canvas{display:block;width:100%;height:100%;cursor:grab;touch-action:none}',
       '.dtb-memgraph-locate-list{position:absolute;top:44px;left:10px;z-index:7;width:220px;padding:4px;border:1px solid var(--dsw-alias-border-l2,rgba(148,163,184,.25));border-radius:10px;background:color-mix(in srgb,var(--dsw-alias-bg-layer-2,#121620) 88%,transparent);backdrop-filter:blur(14px);box-shadow:0 10px 28px rgba(0,0,0,.28);max-height:220px;overflow:auto}',
@@ -6143,9 +6167,11 @@ __cockpitCapture({
             }))
           } catch (e) { /* 忽略 */ }
         }
-        var lastGeom = { cx: 300, cy: 300, R: 140 }
+        var lastGeom = { cx: 300, cy: 300, R: 140, baseR: 140, zoom: 1, orbRX: 0.56, orbRY: 0, orbRZ: -0.16, fov: 3.4 }
+        var lastWsArcs = [] // [{ wsId, label, key, a0, a1, rIn, rOut }]
         var dragMode = '' // 'spin-ws' | 'spin-tool' | 'spin-core' | 'pan' | 'camera' | ''
         var dragStartX = 0, dragStartY = 0, dragLastX = 0, dragLastY = 0, dragMoved = false
+        var dragLastAngle = 0
         var rightDragStartX = 0, rightDragStartY = 0, rightDragMoved = false
         var dragOrigin = { ox: 0, oy: 0, tiltX: 0, tiltY: 0 }
         var smoothEnergy = 0 // 0 = 沉静静止，1 = 活跃呼吸运行（非对称电影级惯性：渐进蓄能 + 优雅退潮）
@@ -6170,10 +6196,64 @@ __cockpitCapture({
         var mouseTX = 0, mouseTY = 0, mouseX = 0, mouseY = 0
         var mousePX = -999, mousePY = -999, mouseIn = false
 
+        // 3D 轨道平面反投影：把屏幕点 (px, py) 映射回轨道本地平面 (r, angle)，
+        // 统一用于悬停暂停、拖拽判轨与少工作区整段弧命中（避免椭圆倾角下的误判）。
+        function projectToOrbPlane(px, py) {
+          var cxV = lastGeom.cx, cyV = lastGeom.cy, rad = Math.max(1, lastGeom.R)
+          var fovV = lastGeom.fov || 3.4
+          var rx = lastGeom.orbRX, ry = lastGeom.orbRY, rz = lastGeom.orbRZ
+          var sx = (px - cxV) / rad, sy = (py - cyV) / rad
+          var cy1 = Math.cos(rx), cz1 = Math.sin(rx)
+          var cx2 = cz1 * Math.sin(ry), nz = cz1 * Math.cos(ry)
+          var nx = cx2 * Math.cos(rz) - cy1 * Math.sin(rz)
+          var ny = cx2 * Math.sin(rz) + cy1 * Math.cos(rz)
+          var den = nx * sx + ny * sy + nz * fovV
+          if (Math.abs(den) <= 0.06) return null
+          var t = (nz * fovV) / den
+          if (t <= 0.15 || t >= 4.5) return null
+          var fx = t * sx, fy = t * sy, fz = fovV * (t - 1)
+          // 逆旋转 Rz^-1 -> Ry^-1 -> Rx^-1 还原本地 (x, y≈0, z)
+          var cz_r = Math.cos(-rz), sz_r = Math.sin(-rz)
+          var cx2b = fx * cz_r - fy * sz_r
+          var cy1b = fx * sz_r + fy * cz_r
+          var cy_r = Math.cos(-ry), sy_r = Math.sin(-ry)
+          var lx = cx2b * cy_r + fz * sy_r
+          var cz1b = -cx2b * sy_r + fz * cy_r
+          var cx_r = Math.cos(-rx), sx_r = Math.sin(-rx)
+          var lz = cy1b * sx_r + cz1b * cx_r
+          var r = Math.hypot(lx, lz)
+          var angle = Math.atan2(lz, lx)
+          return { r: r, angle: angle, x: lx, z: lz }
+        }
+        function angleInArc(angle, a0, a1) {
+          var span = a1 - a0
+          if (span <= 0) return false
+          if (span >= TAU - 1e-4) return true
+          var d = ((angle - a0) % TAU + TAU) % TAU
+          return d <= span
+        }
         function findHit(px, py) {
+          // 优先命中星光点/记忆/工具/技能等精确圆点
           for (var hi = hitZones.length - 1; hi >= 0; hi--) {
             var hz = hitZones[hi]
+            if (hz.kind === 'ws') continue
             if (Math.hypot(px - hz.x, py - hz.y) <= hz.r) return hz
+          }
+          // 二轨工作区：优先用 3D 反投影整段弧命中（少工作区也能点到整段高亮弧，无盲区）
+          var op = projectToOrbPlane(px, py)
+          if (op && lastWsArcs.length) {
+            for (var ai = lastWsArcs.length - 1; ai >= 0; ai--) {
+              var arc = lastWsArcs[ai]
+              if (op.r >= arc.rIn && op.r <= arc.rOut && angleInArc(op.angle, arc.a0, arc.a1)) {
+                return { kind: 'ws', x: px, y: py, r: 1, sid: '', wsId: arc.wsId, label: arc.label, key: arc.key }
+              }
+            }
+          }
+          // 兜底：保留原有工作区采样圆点
+          for (var hi2 = hitZones.length - 1; hi2 >= 0; hi2--) {
+            var hz2 = hitZones[hi2]
+            if (hz2.kind !== 'ws') continue
+            if (Math.hypot(px - hz2.x, py - hz2.y) <= hz2.r) return hz2
           }
           return null
         }
@@ -6185,6 +6265,9 @@ __cockpitCapture({
           var px = (ev.clientX - rect.left) * dprNow
           var py = (ev.clientY - rect.top) * dprNow
           var distR = Math.hypot(px - lastGeom.cx, py - lastGeom.cy) / Math.max(1, lastGeom.R)
+          var opDown = projectToOrbPlane(px, py)
+          var orbR = opDown ? opDown.r : distR
+          dragLastAngle = opDown ? opDown.angle : Math.atan2(py - lastGeom.cy, px - lastGeom.cx)
           if (ev.button === 2) {
             // 右键按住拖拽 → 自由调节 3D 整体视角；原地右键单击节点 → 打开对应右键菜单
             dragMode = 'camera'
@@ -6193,12 +6276,13 @@ __cockpitCapture({
             rightDragMoved = false
           } else {
             // 左键按住：
-            //   按在球核上 → 自由上下左右 3D 拨转中枢球（带惯性滑行），把任意方位记忆节点转到正面
-            //   按在一轨工具 / 二轨工作区上 → 视角不动，平滑拨转对应轨道
-            //   按在外部空白区域 → 整体平移展示位置
-            if (distR <= 1.14) dragMode = 'spin-core'
-            else if (distR <= 1.43) dragMode = 'spin-tool'
-            else if (distR <= 1.88) dragMode = 'spin-ws'
+            //   优先按 3D 轨道平面反投影半径判轨（避免椭圆倾角把上下工作区误判成核心或一轨）
+            //   在球面投影内且未命中外轨时拨转中枢球
+            if (opDown && orbR >= 1.46 && orbR <= 1.92) dragMode = 'spin-ws'
+            else if (opDown && orbR >= 1.18 && orbR < 1.40) dragMode = 'spin-tool'
+            else if (opDown && orbR >= 1.40 && orbR < 1.46) dragMode = 'spin-ws'
+            else if (distR <= 1.12) dragMode = 'spin-core'
+            else if (opDown && orbR > 1.92) dragMode = 'pan'
             else dragMode = 'pan'
           }
           dragStartX = ev.clientX
@@ -6236,13 +6320,21 @@ __cockpitCapture({
               camTgt.ox = clamp(dragOrigin.ox + dx / rect.width, -0.45, 0.45)
               camTgt.oy = clamp(dragOrigin.oy + dy / rect.height, -0.42, 0.42)
             } else if (dragMode === 'spin-ws') {
-              // 视角不动，仅平滑拨转二轨工作区主轨（手动拨转后暂缓自动对正 6 秒）
-              ringRot += stepX * 0.0085
-              wsManualHold = 6.0
+              // 按 3D 轨道平面极角增量转动（上下左右任意位置拖动手感一致）
+              var opW = projectToOrbPlane(mousePX, mousePY)
+              var curAW = opW ? opW.angle : Math.atan2(mousePY - lastGeom.cy, mousePX - lastGeom.cx)
+              var dAW = Math.atan2(Math.sin(curAW - dragLastAngle), Math.cos(curAW - dragLastAngle))
+              dragLastAngle = curAW
+              ringRot += clamp(dAW, -0.35, 0.35)
+              wsManualHold = 8.0
             } else if (dragMode === 'spin-tool') {
-              // 视角不动，平滑拨转一轨工具轨道（手动拨转后暂缓自动对正 6 秒）
-              toolRot += stepX * 0.0085
-              toolManualHold = 6.0
+              // 按 3D 轨道平面极角增量转动
+              var opT = projectToOrbPlane(mousePX, mousePY)
+              var curAT = opT ? opT.angle : Math.atan2(mousePY - lastGeom.cy, mousePX - lastGeom.cx)
+              var dAT = Math.atan2(Math.sin(curAT - dragLastAngle), Math.cos(curAT - dragLastAngle))
+              dragLastAngle = curAT
+              toolRot += clamp(dAT, -0.35, 0.35)
+              toolManualHold = 8.0
             } else if (dragMode === 'spin-core') {
               // 屏幕空间 3D 轨迹球旋转：支持上下左右全方向拨转，松手带自然惯性滑行（手动拨转后暂缓自动对正 6 秒）
               var dRy = -stepX * 0.0085
@@ -6261,10 +6353,11 @@ __cockpitCapture({
         function onPointerUp(ev) {
           if (!dragMode) return
           var wasMoved = dragMoved
+          var finishedMode = dragMode
           dragMode = ''
           canvas.classList.remove('dragging')
           try { canvas.releasePointerCapture(ev.pointerId) } catch (e) { /* 忽略 */ }
-          if (wasMoved) saveCam()
+          if (wasMoved && (finishedMode === 'pan' || finishedMode === 'camera')) saveCam()
         }
         function onPointerLeave() {
           if (dragMode) return
@@ -6335,21 +6428,31 @@ __cockpitCapture({
           if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h }
         }
 
+        function labelUiScale(dpr, baseScale) {
+          var bR = lastGeom.baseR || lastGeom.R || (dpr * 145)
+          // 窗口/DPI 适配仅按未缩放的基础半径 baseR 约束；用户滚轮缩放 camCur.zoom 单独直乘，使文字随滚轮平滑放大缩小
+          var winFit = clamp(bR / Math.max(1, dpr * 145), 0.86, 1.06)
+          var zoomMul = clamp(Number(lastGeom.zoom) || 1, 0.65, 1.85)
+          return dpr * (baseScale || 0.68) * winFit * zoomMul
+        }
+
         function drawPillTag(x, y, text, accentRgb, active, dpr, alignLeft, fontScale) {
           if (!text) return
           var sc = Number(fontScale) || 1
-          var fs = Math.round((active ? 10.5 : 9.5) * sc * (dpr * 0.68))
-          ctx.font = ((active || sc > 1.15) ? '700 ' : '500 ') + fs + 'px ' + FONT
+          var uiSc = labelUiScale(dpr, 0.68)
+          var fs = Math.max(5.5 * dpr, (active ? 10.5 : 9.5) * sc * uiSc)
+          ctx.font = ((active || sc > 1.15) ? '700 ' : '500 ') + fs.toFixed(2) + 'px ' + FONT
           var tw = ctx.measureText(text).width
-          var padX = (active ? 6.5 : 5.5) * sc * (dpr * 0.58), padY = (active ? 3.8 : 3.0) * sc * (dpr * 0.58)
+          var padSc = uiSc * 0.85
+          var padX = (active ? 6.5 : 5.5) * sc * padSc, padY = (active ? 3.5 : 2.8) * sc * padSc
           var bw = tw + padX * 2, bh = fs + padY * 2
-          var offX = 9 * (dpr * 0.55)
+          var offX = 8 * padSc
           var bx = alignLeft ? (x - offX - bw) : (x + offX), by = y - bh * 0.5
           ctx.fillStyle = active ? 'rgba(6,22,38,0.9)' : 'rgba(6,16,28,0.76)'
           ctx.strokeStyle = 'rgba(' + accentRgb + ',' + (active ? '0.82' : '0.45') + ')'
-          ctx.lineWidth = Math.max(0.8, (sc > 1.15 ? 1.05 : 0.9) * (dpr * 0.55))
+          ctx.lineWidth = Math.max(0.8, (sc > 1.15 ? 1.05 : 0.9) * padSc)
           ctx.beginPath()
-          if (ctx.roundRect) ctx.roundRect(bx, by, bw, bh, 5.5 * (dpr * 0.55))
+          if (ctx.roundRect) ctx.roundRect(bx, by, bw, bh, 5.5 * padSc)
           else ctx.rect(bx, by, bw, bh)
           ctx.fill(); ctx.stroke()
           ctx.fillStyle = (active || sc > 1.15) ? 'rgba(246,252,255,0.98)' : 'rgba(224,242,254,0.88)'
@@ -6392,6 +6495,7 @@ __cockpitCapture({
             canvas.classList.toggle('clickable', !!(liveHit && (liveHit.sid || liveHit.wsId)))
           }
           hitZones = []
+          lastWsArcs = []
 
           var phase = phaseRef.current
           var skin = skinRef.current
@@ -6453,12 +6557,17 @@ __cockpitCapture({
           var baseCx = w * 0.5
           var cx = baseCx + camCur.ox * w
           var cy = h * 0.51 + camCur.oy * h
-          var R = Math.min(w, h) * (w > h * 1.12 ? 0.285 : 0.255) * camCur.zoom
-          lastGeom.cx = cx; lastGeom.cy = cy; lastGeom.R = R
+          // 按外轨最大安全包络（含二轨 1.66R、外围星点 1.77R 与顶部/底部留白）同时约束宽高，防止笔记本矮窗/窄分栏裁切
+          var maxRx = (w * 0.44) / 1.92
+          var maxRy = (h * 0.44) / 1.66
+          var baseR = Math.min(maxRx, maxRy)
+          var R = baseR * camCur.zoom
           var fov = 3.4
           var orbRX = 0.56 + camCur.tiltX + Math.sin(T * 0.22) * 0.035 + mouseY * 0.22
           var orbRY = camCur.tiltY + mouseX * 0.28
           var orbRZ = -0.16 + Math.cos(T * 0.18) * 0.02
+          lastGeom.cx = cx; lastGeom.cy = cy; lastGeom.R = R; lastGeom.baseR = baseR; lastGeom.zoom = camCur.zoom
+          lastGeom.orbRX = orbRX; lastGeom.orbRY = orbRY; lastGeom.orbRZ = orbRZ; lastGeom.fov = fov
           var viewMat = matMul(
             matRotX(camCur.tiltX + Math.sin(T * 0.24) * 0.035 + mouseY * 0.28),
             matRotY(camCur.tiltY + mouseX * 0.36)
@@ -6483,7 +6592,7 @@ __cockpitCapture({
           }
           var hasActiveWs = activeWsSpans.length > 0
           var activeWsSig = activeWsLabels.join('|')
-          if (activeWsSig && activeWsSig !== prevActiveWsSig) wsManualHold = 0
+          if (activeWsSig && activeWsSig !== prevActiveWsSig && wsManualHold <= 0) wsManualHold = 0
           prevActiveWsSig = activeWsSig
 
           var firstActSkillIdx = -1
@@ -6522,7 +6631,8 @@ __cockpitCapture({
             }
           }
           var activeToolSig = activeToolLabels.join('|')
-          if (activeToolSig && activeToolSig !== prevActiveToolSig) toolManualHold = 0
+          // 手动拨转工具轨期间不因工具切换强行清零 hold，避免运行态拖动被立即弹回
+          if (activeToolSig && activeToolSig !== prevActiveToolSig && toolManualHold <= 0) toolManualHold = 0
           prevActiveToolSig = activeToolSig
 
           function angleInActiveWs(localAngle) {
@@ -6552,8 +6662,8 @@ __cockpitCapture({
             }
           }
           var pauseSkill = hoverKind === 'skill' || (mouseIn && !dragMode && hoverKind !== 'mem' && hoverKind !== 'tool' && hoverKind !== 'ws' && hoverKind !== 'chat' && orbHoverR >= 0.48 && orbHoverR <= 0.74)
-          var pauseTool = hoverKind === 'tool' || (mouseIn && !dragMode && hoverKind !== 'mem' && hoverKind !== 'ws' && hoverKind !== 'chat' && orbHoverR >= 1.18 && orbHoverR <= 1.43)
-          var pauseWs = hoverKind === 'ws' || hoverKind === 'chat' || (mouseIn && !dragMode && hoverKind !== 'mem' && hoverKind !== 'tool' && orbHoverR >= 1.44 && orbHoverR <= 2.02)
+          var pauseTool = hoverKind === 'tool' || (mouseIn && !dragMode && hoverKind !== 'mem' && hoverKind !== 'ws' && hoverKind !== 'chat' && orbHoverR >= 1.18 && orbHoverR < 1.40)
+          var pauseWs = hoverKind === 'ws' || hoverKind === 'chat' || (mouseIn && !dragMode && hoverKind !== 'mem' && hoverKind !== 'tool' && orbHoverR >= 1.46 && orbHoverR <= 2.02)
           var pauseCore = hoverKind === 'mem' || (mouseIn && !dragMode && !pauseSkill && !pauseTool && !pauseWs && hoverScreenR <= 1.04)
 
           // 旋转：dt 增量平滑积分；悬停到哪个部位就仅停止该部位转动，移开后恢复
@@ -6621,7 +6731,7 @@ __cockpitCapture({
             }
           }
           if (!pauseSkill) {
-            if (prefAutoFocus && firstActSkillIdx >= 0 && toolManualHold <= 0) {
+            if (prefAutoFocus && firstActSkillIdx >= 0) {
               var sSlotPreRot = TAU / Math.max(1, skillList.length)
               var baseActSa = (firstActSkillIdx + 0.5) * sSlotPreRot + 0.1
               var skillTgt = aFrontRing - baseActSa
@@ -6735,6 +6845,7 @@ __cockpitCapture({
           var R_W2_IN = 1.50, R_W2_OUT = 1.66   // 二轨：全部可运行工作区 + 无连线外围对话星光点
           var hoverTagDraw = null
           var allWsChatTags = []
+          var activeSkillTags = []
           // 核内技能轨道渲染器（跟随中枢主题配色，与外层轨道完全统一）
           var drawInnerSkillOrbit = function (frontOnly) {
             ctx.save()
@@ -6807,10 +6918,8 @@ __cockpitCapture({
               }
               if (isHovS) {
                 hoverTagDraw = { x: sp3.x, y: sp3.y, text: (sk3.active ? '✦ 技能·激活 ' : sk3.bound ? '◆ 技能·已绑 ' : '◇ 技能 ') + sk3.label, rgb: sRgb }
-              } else if (sk3.active && frontOnly) {
-                ctx.save(); ctx.globalCompositeOperation = 'source-over'
-                drawPillTag(sp3.x, sp3.y, '✦ ' + sk3.label, sRgb, true, dpr)
-                ctx.restore()
+              } else if (prefLabels && sk3.active && activeSkillTags.length < 6) {
+                activeSkillTags.push({ x: sp3.x, y: sp3.y, z: sp3.z, text: '✦ ' + sk3.label, rgb: sRgb })
               }
             }
             ctx.restore()
@@ -7013,6 +7122,18 @@ __cockpitCapture({
               var waCenter = (wi + 0.5) * wSlotSpan + ringRot + 0.15
               var wa0 = waCenter - wSlotSpan * 0.5 + wGap * 0.5
               var wa1 = waCenter + wSlotSpan * 0.5 - wGap * 0.5
+              if (!frontOnly) {
+                // 每帧只登记一次整段弧（供 3D 反投影精确命中，不再受 wp.z 分界线影响）
+                lastWsArcs.push({
+                  wsId: ws.wsId || '',
+                  label: ws.label || '',
+                  key: 'ws:' + (ws.wsId || ws.sid || wi),
+                  a0: wa0,
+                  a1: wa1,
+                  rIn: R_W2_IN - 0.04,
+                  rOut: R_W2_OUT + 0.05
+                })
+              }
               var wp = project3D(Math.cos(waCenter) * wsMidR, 0, Math.sin(waCenter) * wsMidR, orbRX, orbRY, orbRZ, R, fov, cx, cy)
               if (frontOnly ? (wp.z > 0.02) : (wp.z <= 0.02)) continue
               var wdf = clamp((1.95 - wp.z) / 3.2, 0.22, 1)
@@ -7128,17 +7249,79 @@ __cockpitCapture({
                 }
               }
 
+              // 在一轨（1.36R）与二轨（1.50R）之间的空隙里，按当前运行工作区的角度居中显示 Agent 与模型徽标（无额外轨道线）
+              if (ws.running && Array.isArray(ws.runAgentModels) && ws.runAgentModels.length) {
+                var wsAmR = (R_T1_OUT + R_W2_IN) * 0.5
+                var wsAmPt = project3D(Math.cos(waCenter) * wsAmR, 0, Math.sin(waCenter) * wsAmR, orbRX, orbRY, orbRZ, R, fov, cx, cy)
+                var wsEdgePt = project3D(Math.cos(waCenter) * (R_W2_IN + 0.01), 0, Math.sin(waCenter) * (R_W2_IN + 0.01), orbRX, orbRY, orbRZ, R, fov, cx, cy)
+                var wsAmText = ws.runAgentModels.slice(0, 2).join('  |  ')
+                if (ws.runAgentModels.length > 2) wsAmText += '  +' + (ws.runAgentModels.length - 2)
+                wsAmText = wsAmText.slice(0, 42)
+                var amParts = wsAmText.split(' · ')
+                var amHead = amParts.length >= 2 ? amParts[0] : ''
+                var amTail = amParts.length >= 2 ? amParts.slice(1).join(' · ') : wsAmText
+                ctx.save()
+                ctx.globalCompositeOperation = 'source-over'
+                // 指向所属工作区弧段的纤细锚线
+                var scAm = labelUiScale(dpr, 0.72)
+                ctx.strokeStyle = 'rgba(' + pal.active + ',' + (0.45 + breathVal * 0.25).toFixed(3) + ')'
+                ctx.lineWidth = Math.max(0.75, 0.95 * scAm)
+                ctx.beginPath(); ctx.moveTo(wsAmPt.x, wsAmPt.y); ctx.lineTo(wsEdgePt.x, wsEdgePt.y); ctx.stroke()
+                var fsAm = Math.max(5.5 * dpr, 10.5 * scAm)
+                var fsAmStr = fsAm.toFixed(2)
+                var dotR = Math.max(1.8, 2.4 * scAm)
+                var dotGap = 4.6 * scAm
+                var padXAm = 6.2 * scAm, padYAm = 3.0 * scAm
+                ctx.font = '700 ' + fsAmStr + 'px ' + FONT
+                var headW = amHead ? ctx.measureText(amHead + ' · ').width : 0
+                ctx.font = '500 ' + fsAmStr + 'px ' + FONT
+                var tailW = ctx.measureText(amTail).width
+                var bwAm = padXAm * 2 + dotR * 2 + dotGap + headW + tailW
+                var bhAm = fsAm + padYAm * 2
+                var bxAm = wsAmPt.x - bwAm * 0.5
+                var byAm = wsAmPt.y - bhAm * 0.5
+                ctx.shadowColor = 'rgba(' + pal.active + ',0.38)'
+                ctx.shadowBlur = 10 * scAm
+                ctx.fillStyle = 'rgba(4,16,30,0.88)'
+                ctx.strokeStyle = 'rgba(' + pal.active + ',0.72)'
+                ctx.lineWidth = Math.max(0.9, 1.05 * scAm)
+                ctx.beginPath()
+                if (ctx.roundRect) ctx.roundRect(bxAm, byAm, bwAm, bhAm, bhAm * 0.5)
+                else ctx.rect(bxAm, byAm, bwAm, bhAm)
+                ctx.fill(); ctx.stroke()
+                ctx.shadowBlur = 0
+                // 呼吸状态点
+                var dotX = bxAm + padXAm + dotR
+                ctx.fillStyle = 'rgba(' + pal.active + ',' + (0.72 + breathVal * 0.28).toFixed(3) + ')'
+                ctx.beginPath(); ctx.arc(dotX, wsAmPt.y, dotR, 0, TAU); ctx.fill()
+                // 双色文字：Agent/DSH 高亮粗体 + 模型名清爽柔白
+                var txAm = dotX + dotR + dotGap
+                ctx.textBaseline = 'middle'
+                if (amHead) {
+                  ctx.font = '700 ' + fsAmStr + 'px ' + FONT
+                  ctx.fillStyle = 'rgba(' + pal.active + ',0.98)'
+                  ctx.fillText(amHead, txAm, wsAmPt.y + 0.5)
+                  var hOnlyW = ctx.measureText(amHead).width
+                  ctx.font = '500 ' + fsAmStr + 'px ' + FONT
+                  ctx.fillStyle = 'rgba(200,225,245,0.62)'
+                  ctx.fillText(' · ', txAm + hOnlyW, wsAmPt.y + 0.5)
+                }
+                ctx.font = '500 ' + fsAmStr + 'px ' + FONT
+                ctx.fillStyle = 'rgba(244,251,255,0.96)'
+                ctx.fillText(amTail, txAm + headW, wsAmPt.y + 0.5)
+                ctx.restore()
+              }
               if (isHovW) {
-                hoverTagDraw = { x: wp.x, y: wp.y, text: (ws.active ? '▌ ' : '▭ ') + ws.label + (chats.length ? ' · ' + chats.length + ' 对话' : ''), rgb: wRgb, fontScale: 1.42 }
+                hoverTagDraw = { x: wp.x, y: wp.y, text: (ws.active ? '▌ ' : '▭ ') + ws.label + (chats.length ? ' · ' + chats.length + ' 对话' : ''), rgb: wRgb, fontScale: 1.28 }
               } else if (prefAllWsChats && (frontOnly || ws.active)) {
-                allWsChatTags.push({ x: wp.x, y: wp.y, z: wp.z, text: (ws.active ? '▌ ' : '') + ws.label, rgb: wRgb, active: !!ws.active, isChat: false, fontScale: 1.42 })
+                allWsChatTags.push({ x: wp.x, y: wp.y, z: wp.z, text: (ws.active ? '▌ ' : '') + ws.label, rgb: wRgb, active: !!ws.active, isChat: false, fontScale: 1.28 })
               } else if (!prefAllWsChats && prefLabels && ws.active) {
                 ctx.save(); ctx.globalCompositeOperation = 'source-over'
-                drawPillTag(wp.x, wp.y, '▌ ' + ws.label, wRgb, true, dpr, false, 1.45)
+                drawPillTag(wp.x, wp.y, '▌ ' + ws.label, wRgb, true, dpr, false, 1.32)
                 ctx.restore()
               } else if (!prefAllWsChats && prefLabels && frontOnly && wsList.length <= 12 && wi % 2 === 0) {
                 ctx.save(); ctx.globalCompositeOperation = 'source-over'
-                drawPillTag(wp.x, wp.y, ws.label, wRgb, false, dpr, false, 1.38)
+                drawPillTag(wp.x, wp.y, ws.label, wRgb, false, dpr, false, 1.24)
                 ctx.restore()
               }
             }
@@ -7331,6 +7514,8 @@ __cockpitCapture({
 
           // ── H2b. 可选「显示所有工作区和会话框名称」（左右分侧朝外排布 + 自动纵向避让防重叠）；
           // 关闭时仍保留运行中会话的名称标签，避免「正在跑却叫不出名字」。 ──
+          var tagUiSc = labelUiScale(dpr, 0.68)
+          var tagLeadOff = 8 * (tagUiSc * 0.85)
           if (allWsChatTags.length) {
             var leftTags = [], rightTags = []
             for (var wtI = 0; wtI < allWsChatTags.length; wtI++) {
@@ -7338,14 +7523,14 @@ __cockpitCapture({
               if (wt.x < cx) leftTags.push(wt)
               else rightTags.push(wt)
             }
-            var gapAllY = 22 * (dpr * 0.68)
+            var gapAllY = 22 * tagUiSc
             var renderTagSide = function (list, alignLeft) {
               list.sort(function (a, b) { return a.y - b.y })
               var prevY = -1e9
               for (var i = 0; i < list.length; i++) {
                 var item = list[i]
                 var dy = item.y
-                var needGap = item.isChat ? (gapAllY * 0.88) : (gapAllY * 1.15)
+                var needGap = item.isChat ? (gapAllY * 0.86) : (gapAllY * 1.12)
                 if (dy - prevY < needGap) dy = prevY + needGap
                 prevY = dy
                 var depthAlpha = item.active ? 1 : (item.z > 0.05 ? 0.66 : 0.94)
@@ -7353,10 +7538,10 @@ __cockpitCapture({
                 ctx.globalAlpha = depthAlpha
                 if (Math.abs(dy - item.y) > 2) {
                   ctx.strokeStyle = 'rgba(' + item.rgb + ',0.4)'
-                  ctx.lineWidth = 0.75 * (dpr * 0.55)
+                  ctx.lineWidth = Math.max(0.65, 0.75 * tagUiSc * 0.85)
                   ctx.beginPath()
                   ctx.moveTo(item.x, item.y)
-                  ctx.lineTo(item.x + (alignLeft ? -8 : 8) * (dpr * 0.55), dy)
+                  ctx.lineTo(item.x + (alignLeft ? -tagLeadOff : tagLeadOff), dy)
                   ctx.stroke()
                 }
                 drawPillTag(item.x, dy, item.text, item.rgb, item.active, dpr, alignLeft, item.fontScale || 1)
@@ -7370,7 +7555,7 @@ __cockpitCapture({
           // ── H3. 全部已注入/活跃记忆的常驻名称标签（置于前景轨道之上，自动纵向避让防重叠） ──
           if (activeMemTags.length) {
             activeMemTags.sort(function (a, b) { return a.y - b.y })
-            var minGapY = 20 * (dpr * 0.62)
+            var minGapY = 20 * tagUiSc
             var lastTagY = -1e9
             for (var mtI = 0; mtI < activeMemTags.length; mtI++) {
               var mTag = activeMemTags[mtI]
@@ -7379,10 +7564,33 @@ __cockpitCapture({
               lastTagY = drawY
               if (Math.abs(drawY - mTag.y) > 2) {
                 ctx.strokeStyle = 'rgba(' + mTag.rgb + ',0.45)'
-                ctx.lineWidth = 0.8 * (dpr * 0.55)
-                ctx.beginPath(); ctx.moveTo(mTag.x, mTag.y); ctx.lineTo(mTag.x + 8 * (dpr * 0.55), drawY); ctx.stroke()
+                ctx.lineWidth = Math.max(0.65, 0.8 * tagUiSc * 0.85)
+                ctx.beginPath(); ctx.moveTo(mTag.x, mTag.y); ctx.lineTo(mTag.x + tagLeadOff, drawY); ctx.stroke()
               }
               drawPillTag(mTag.x, drawY, mTag.text, mTag.rgb, true, dpr)
+            }
+          }
+
+          // ── H3b. 核内已激活技能常驻标签（置于前景晶格与记忆之上，防遮挡 + 纵向避让） ──
+          if (activeSkillTags.length) {
+            activeSkillTags.sort(function (a, b) { return a.y - b.y })
+            var skGapY = 20 * tagUiSc
+            var lastSkY = -1e9
+            for (var sktI = 0; sktI < activeSkillTags.length; sktI++) {
+              var sTag = activeSkillTags[sktI]
+              var sDrawY = sTag.y
+              if (sDrawY - lastSkY < skGapY) sDrawY = lastSkY + skGapY
+              lastSkY = sDrawY
+              var sAlignLeft = sTag.x < cx
+              if (Math.abs(sDrawY - sTag.y) > 2) {
+                ctx.strokeStyle = 'rgba(' + sTag.rgb + ',0.5)'
+                ctx.lineWidth = Math.max(0.7, 0.85 * tagUiSc * 0.85)
+                ctx.beginPath()
+                ctx.moveTo(sTag.x, sTag.y)
+                ctx.lineTo(sTag.x + (sAlignLeft ? -tagLeadOff : tagLeadOff), sDrawY)
+                ctx.stroke()
+              }
+              drawPillTag(sTag.x, sDrawY, sTag.text, sTag.rgb, true, dpr, sAlignLeft)
             }
           }
 
@@ -7500,8 +7708,10 @@ __cockpitCapture({
 
         function resize() {
           var rect = wrap.getBoundingClientRect(), w = Math.max(1, Math.floor(rect.width)), hgt = Math.max(1, Math.floor(rect.height))
+          var nextDpr = Math.min(2.5, window.devicePixelRatio || 1)
           var prevW = state.w || 0, prevH = state.h || 0
-          var changed = !prevW || Math.abs(w - prevW) > 2 || Math.abs(hgt - prevH) > 2
+          var changed = !prevW || Math.abs(w - prevW) > 2 || Math.abs(hgt - prevH) > 2 || nextDpr !== state.dpr
+          state.dpr = nextDpr
           state.w = w; state.h = hgt; canvas.width = Math.floor(w * state.dpr); canvas.height = Math.floor(hgt * state.dpr)
           canvas.style.width = w + 'px'; canvas.style.height = hgt + 'px'
           if (changed) mgFitGraph(state, false)
@@ -8176,7 +8386,7 @@ __cockpitCapture({
     /* model 由调用方传进来：本函数是模块级，看不到组件作用域里的
      * ingressModel / ingressEffort。以前这里直接引用那两个名字，
      * 一提交需求就 ReferenceError（ESLint no-undef 抓到的真 bug）。 */
-    function hubIngress(text, projectId, targetTaskId, intent, model, traceId) {
+    function hubIngress(text, projectId, targetTaskId, intent, model, traceId, extra) {
       var body = { text: text, source: INGRESS_CHANNEL, channel: INGRESS_CHANNEL }
       if (traceId) body.requestId = traceId
       if (projectId) body.projectId = projectId
@@ -8190,6 +8400,15 @@ __cockpitCapture({
       if (targetTaskId) {
         body.targetTaskId = targetTaskId
         body.intent = intent || 'append'
+      }
+      if (extra && Array.isArray(extra.attachments) && extra.attachments.length) {
+        body.attachments = extra.attachments
+      }
+      if (extra && extra.createWorkspace) {
+        body.createWorkspace = extra.createWorkspace
+      }
+      if (extra && Array.isArray(extra.uploadedFiles) && extra.uploadedFiles.length) {
+        body.uploadedFiles = extra.uploadedFiles
       }
       /* 后端归口模型判定超时为 60s（加上 1.5s 会话检索），前端默认 15s 会提前掐断；
        * 这里放宽到 65s，避免慢模型刚出首字就被前端报超时。 */
@@ -11246,6 +11465,10 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
       var _bio = useState(function () { return brainBrowseMemory.tab === 'ingress' })
       var brainIngressOpen = _bio[0]
       var setBrainIngressOpen = _bio[1]
+      /* 「落卡」自定义选择器：支持选择/新建工作区 + 选择/新建会话。 */
+      var _pkp = useState(null)
+      var pendingPicker = _pkp[0]
+      var setPendingPicker = _pkp[1]
       /* 外观设置（动效 / 背景 / 旋转角度）都收在齿轮里；皮肤与球体外观已定稿，不再是可选项。 */
       var _bgear = useState(false)
       var brainGearOpen = _bgear[0]
@@ -11441,6 +11664,106 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           return next
         })
       }
+      var JARVIS_TTS_SETTINGS_KEY = 'dsh-tts-settings'
+      var JARVIS_TTS_NOTIFY_DEFAULT = {
+        enabled: false,
+        approval: true,
+        approvalResult: false,
+        voice: 'zh-CN-XiaoxuanNeural',
+        taskStart: true,
+        taskDone: true,
+        taskSummary: true,
+        pendingConfirm: true
+      }
+      function readLocalTtsUi() {
+        try {
+          var raw = JSON.parse(localStorage.getItem(JARVIS_TTS_SETTINGS_KEY) || 'null')
+          if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw
+        } catch (e) { /* 忽略 */ }
+        return null
+      }
+      var _bjvtts = useState(function () {
+        var ui = readLocalTtsUi()
+        var n = ui && ui.notify && typeof ui.notify === 'object' ? ui.notify : {}
+        return Object.assign({}, JARVIS_TTS_NOTIFY_DEFAULT, n, { _loaded: false, _hostOk: null })
+      })
+      var jarvisTtsNotify = _bjvtts[0]
+      var setJarvisTtsNotify = _bjvtts[1]
+      var jarvisTtsFullRef = useRef(readLocalTtsUi() || {})
+      function loadJarvisTtsNotify() {
+        fetch('/dsh-tts-api/ui-prefs')
+          .then(function (res) {
+            if (!res.ok) throw new Error('http ' + res.status)
+            return res.json()
+          })
+          .then(function (data) {
+            var ui = data && data.ui && typeof data.ui === 'object' && !Array.isArray(data.ui) ? data.ui : null
+            if (ui) {
+              jarvisTtsFullRef.current = ui
+              try { localStorage.setItem(JARVIS_TTS_SETTINGS_KEY, JSON.stringify(ui)) } catch (e) { /* 忽略 */ }
+            }
+            var cur = ui || readLocalTtsUi() || jarvisTtsFullRef.current || {}
+            var n = cur.notify && typeof cur.notify === 'object' ? cur.notify : {}
+            setJarvisTtsNotify(Object.assign({}, JARVIS_TTS_NOTIFY_DEFAULT, n, { _loaded: true, _hostOk: true }))
+          })
+          .catch(function () {
+            var cur = readLocalTtsUi() || jarvisTtsFullRef.current || {}
+            var n = cur.notify && typeof cur.notify === 'object' ? cur.notify : {}
+            setJarvisTtsNotify(Object.assign({}, JARVIS_TTS_NOTIFY_DEFAULT, n, { _loaded: true, _hostOk: false }))
+          })
+      }
+      function updateJarvisTtsNotify(patch) {
+        if (jarvisTtsNotify._hostOk === false && patch && patch.enabled === true) {
+          setNotice('尚未安装或启用语音播报插件（dsh-plugin-tts），请先在插件市场安装后再开启语音播报')
+          return
+        }
+        var baseUi = jarvisTtsFullRef.current && typeof jarvisTtsFullRef.current === 'object'
+          ? jarvisTtsFullRef.current
+          : (readLocalTtsUi() || {})
+        var prevNotify = baseUi.notify && typeof baseUi.notify === 'object'
+          ? baseUi.notify
+          : {}
+        var nextNotify = Object.assign({}, JARVIS_TTS_NOTIFY_DEFAULT, prevNotify, patch)
+        var nextUi = Object.assign({}, baseUi, { notify: nextNotify })
+        jarvisTtsFullRef.current = nextUi
+        try { localStorage.setItem(JARVIS_TTS_SETTINGS_KEY, JSON.stringify(nextUi)) } catch (e) { /* 忽略 */ }
+        setJarvisTtsNotify(function (prev) {
+          return Object.assign({}, prev, nextNotify, { _loaded: true })
+        })
+        fetch('/dsh-tts-api/ui-prefs-save', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ui: nextUi })
+        }).then(function (res) {
+          if (res && res.ok) {
+            setJarvisTtsNotify(function (prev) { return Object.assign({}, prev, { _hostOk: true }) })
+            try {
+              if (typeof window !== 'undefined' && window.__dshTtsSettings && typeof window.__dshTtsSettings.pullHost === 'function') {
+                window.__dshTtsSettings.pullHost()
+              }
+            } catch (e) { /* 忽略 */ }
+          } else {
+            setJarvisTtsNotify(function (prev) {
+              var reverted = patch && patch.enabled === true ? { enabled: false } : {}
+              return Object.assign({}, prev, reverted, { _hostOk: false })
+            })
+            if (patch && patch.enabled === true) {
+              setNotice('尚未安装或启用语音播报插件（dsh-plugin-tts），请先在插件市场安装后再开启语音播报')
+            }
+          }
+        }).catch(function () {
+          setJarvisTtsNotify(function (prev) {
+            var reverted = patch && patch.enabled === true ? { enabled: false } : {}
+            return Object.assign({}, prev, reverted, { _hostOk: false })
+          })
+          if (patch && patch.enabled === true) {
+            setNotice('尚未安装或启用语音播报插件（dsh-plugin-tts），请先在插件市场安装后再开启语音播报')
+          }
+        })
+      }
+      useEffect(function () {
+        if (jarvisOpen && brainGearOpen) loadJarvisTtsNotify()
+      }, [jarvisOpen, brainGearOpen])
       function resetJarvisPrefsAll() {
         chooseJarvisSkin('stark')
         chooseJarvisBgMode('sync')
@@ -11475,12 +11798,13 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
       })
       var brainSideRatio = _bside[0]
       var setBrainSideRatio = _bside[1]
-      /* 两栏占上面多少高度（默认 52%），下面整块给脑图。 */
+      /* 两栏占上面多少高度（大屏默认 46%，笔记本/矮屏默认 38% 给左下画布留呼吸空间）。 */
       var _bdr = useState(function () {
+        var defaultRatio = (typeof window !== 'undefined' && (window.innerHeight <= 820 || window.innerWidth <= 1440)) ? 0.38 : 0.46
         try {
           var raw = Number(localStorage.getItem(BRAIN_DETAIL_RATIO_KEY))
-          return raw >= 0.3 && raw <= 0.75 ? raw : 0.46
-        } catch (error) { return 0.46 }
+          return raw >= 0.3 && raw <= 0.75 ? raw : defaultRatio
+        } catch (error) { return defaultRatio }
       })
       var brainDetailRatio = _bdr[0]
       var setBrainDetailRatio = _bdr[1]
@@ -14765,7 +15089,44 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
         syncIgnoredSources(ignored)
       }
 
-      function submitIngress(projectId, targetTaskId, intent) {
+      function encodeFilesToBase64(files) {
+        var list = Array.isArray(files) ? files.slice(0, 6) : []
+        if (!list.length) return Promise.resolve([])
+        return Promise.all(list.map(function (file) {
+          return new Promise(function (resolve) {
+            if (!file || typeof FileReader === 'undefined') { resolve(null); return }
+            try {
+              var reader = new FileReader()
+              reader.onload = function () {
+                var raw = String(reader.result || '')
+                var idx = raw.indexOf(',')
+                var b64 = idx >= 0 ? raw.slice(idx + 1) : ''
+                resolve(b64 ? { name: file.name || 'attachment', contentBase64: b64 } : null)
+              }
+              reader.onerror = function () { resolve(null) }
+              reader.readAsDataURL(file)
+            } catch (e) {
+              resolve(null)
+            }
+          })
+        })).then(function (items) {
+          return items.filter(Boolean)
+        })
+      }
+
+      function pickPendingDisplayCandidates(cands) {
+        var list = Array.isArray(cands) ? cands : []
+        var regular = []
+        for (var i = 0; i < list.length; i++) {
+          var item = list[i]
+          if (!item || item.kind === 'new-workspace') continue
+          regular.push(item)
+          if (regular.length >= 3) break
+        }
+        return regular
+      }
+
+      function submitIngress(projectId, targetTaskId, intent, createWorkspaceSpec) {
         /* 上次因为归属不明进了待确认：同一条需求重投时把附件取回来，并记下 pendingId，
          * 确认落卡/追加成功后立即把那条待确认项中性关闭，避免它又冒回「落卡确认」栏。 */
         var stash = ingressPendingRef.current
@@ -14787,6 +15148,9 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
 
         /* 中枢要求需求文本非空：只有附件时给一句话占位，保证能落卡。 */
         var requestText = text || ('查看附件（' + files.length + ' 个）')
+        var fileHints = files.map(function (f) {
+          return { name: String((f && f.name) || 'attachment'), size: Number((f && f.size) || 0), kind: 'file' }
+        })
         var traceId = 'jv-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7)
         jarvisTraceIdRef.current = traceId
         if (jarvisPollRef.current) { clearInterval(jarvisPollRef.current); jarvisPollRef.current = 0 }
@@ -14794,9 +15158,9 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           requestId: traceId,
           status: 'running',
           stage: 'received',
-          message: '正在提交需求并启动归口轨迹…',
+          message: createWorkspaceSpec ? '正在新建工作区并放入文件…' : '正在提交需求并启动归口轨迹…',
           elapsedMs: 0,
-          steps: [{ stage: 'received', status: 'active', label: '接收需求', detail: requestText.slice(0, 60), elapsedMs: 0 }]
+          steps: [{ stage: 'received', status: 'active', label: createWorkspaceSpec ? '新建工作区' : '接收需求', detail: (createWorkspaceSpec && createWorkspaceSpec.title) || requestText.slice(0, 60), elapsedMs: 0 }]
         })
         if (jarvisOpen) {
           jarvisPollRef.current = setInterval(function () {
@@ -14813,8 +15177,23 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           }, 350)
         }
         setIngressBusy(true)
-        if (!projectId) setIngressResult(null)
-        hubIngress(requestText, projectId, targetTaskId, intent, { provider: ingressModel && ingressModel.provider, model: ingressModel && ingressModel.model, effort: ingressEffort }, traceId).then(function (result) {
+        if (!projectId && !createWorkspaceSpec) setIngressResult(null)
+        var uploadPrep = createWorkspaceSpec ? encodeFilesToBase64(files) : Promise.resolve([])
+        uploadPrep.then(function (uploadedFiles) {
+          return hubIngress(
+            requestText,
+            projectId,
+            targetTaskId,
+            intent,
+            { provider: ingressModel && ingressModel.provider, model: ingressModel && ingressModel.model, effort: ingressEffort },
+            traceId,
+            {
+              attachments: fileHints,
+              createWorkspace: createWorkspaceSpec || null,
+              uploadedFiles: uploadedFiles
+            }
+          )
+        }).then(function (result) {
           if (jarvisPollRef.current) { clearInterval(jarvisPollRef.current); jarvisPollRef.current = 0 }
           var task = (result && result.task) || {}
           var project = (result && result.project) || {}
@@ -14856,7 +15235,12 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           }
           /* 卡片 id 与中枢投影一致：迁移卡用 legacy_card_id，新卡用 task.id。 */
           var cardKey = String(task.legacyCardId || task.id || '').slice(0, 64)
-          if (files.length && cardKey) movePendingFiles('ingress', cardKey)
+          var placedCount = (result && result.placedFiles && Array.isArray(result.placedFiles.placed)) ? result.placedFiles.placed.length : 0
+          if (createWorkspaceSpec && placedCount > 0) {
+            clearPendingFiles('ingress')
+          } else if (files.length && cardKey) {
+            movePendingFiles('ingress', cardKey)
+          }
           /* 统一口径：落卡即运行。但 append / ask / ignore 或服务端已完成投递时，
            * 绝不能再调 launchCard——否则会把原卡片的初始需求重新拼装再发进同一会话，
            * 造成「除了执行新需求外还额外执行一次初始需求」。 */
@@ -14865,9 +15249,13 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           var alreadyDelivered = !!(deliveryInfo && deliveryInfo.delivered)
           var serverHandled = decisionAction === 'append' || decisionAction === 'ask' || decisionAction === 'ignore' || alreadyDelivered
           var willLaunch = hubState.mode === 'hub' && !result.replayed && !!cardKey && !serverHandled
+          var createdWsPrefix = (result && result.createdWorkspace)
+            ? ('已新建工作区「' + (result.createdWorkspace.title || project.title || '') + '」' +
+                (placedCount ? '并放入 ' + placedCount + ' 个文件 · ' : ' · '))
+            : ''
           setIngressResult({
             kind: 'ok',
-            text: (result.replayed ? '这条需求已在库里：'
+            text: createdWsPrefix + (result.replayed ? '这条需求已在库里：'
                 : (decisionAction === 'ask' ? '已追问到：'
                   : (decisionAction === 'append' ? '已追加到：'
                     : (decisionAction === 'ignore' ? '已忽略（未建卡）：'
@@ -14878,7 +15266,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                 ? ' · 模型：' + String(result.decision.attribution.reason).slice(0, 60)
                 : '') +
               ' · 来源 ' + (source.label || source.key || '本机看板') +
-              (files.length ? ' · 附件 ' + files.length + ' 个已挂到卡片' : '') +
+              (!placedCount && files.length ? ' · 附件 ' + files.length + ' 个已挂到卡片' : '') +
               (deliveryInfo
                 ? (deliveryInfo.delivered
                     ? ' · 已投递到会话'
@@ -14922,15 +15310,18 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
               movePendingFiles('ingress', 'pending:' + payload.pendingId)
               ingressPendingRef.current = { id: payload.pendingId, text: requestText }
             }
-            var list = Array.isArray(payload.candidates) ? payload.candidates : []
+            var list = (Array.isArray(payload.candidates) ? payload.candidates : []).filter(function (item) {
+              return item && item.kind !== 'new-workspace'
+            })
             setIngressResult({
               kind: 'ask',
               text: payload.message || '无法确定这条需求属于哪个工作区',
               hint: payload.modelError
                 ? '归口模型未生效：' + String(payload.modelError).slice(0, 120) + '；已按规则判断'
-                : (suggestion.hint || '中枢不能新建工作区；请先在 dsh 里添加目录，再重新提交'),
+                : (suggestion.hint || '点候选即可落卡；也可在「落卡确认」点「落卡」自定义选择/新建工作区与会话'),
               candidates: list.map(function (item) {
                 return {
+                  kind: item.kind || 'project',
                   projectId: item.projectId,
                   taskId: item.taskId || '',
                   intent: item.taskId ? (item.intent || 'append') : '',
@@ -14960,12 +15351,12 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
             if (brainMenu || brainSessionMenu || jarvisMemMenu) return
             if (brainFocusMenuOpen) { setBrainFocusMenuOpen(false); setBrainFocusMenuLevel(-1); return }
             if (brainGearOpen) { setBrainGearOpen(false); return }
-            setJarvisOpen(false)
+            if (jarvisMiniComposer) { setJarvisMiniComposer(false); return }
           }
         }
         window.addEventListener('keydown', onJarvisKey)
         return function () { window.removeEventListener('keydown', onJarvisKey) }
-      }, [jarvisOpen, brainGearOpen, brainFocusMenuOpen, brainMenu, brainSessionMenu, jarvisMemMenu])
+      }, [jarvisOpen, brainGearOpen, brainFocusMenuOpen, jarvisMiniComposer, brainMenu, brainSessionMenu, jarvisMemMenu])
       useEffect(function () {
         if (!jarvisOpen) return
         var alive = true
@@ -15512,27 +15903,54 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
         if (sourcesBusy || !row) return
         setSourcesBusy(true)
         setSourcesError('')
-        var hasAttachedFiles = action === 'confirm' && pendingFor('pending:' + row.id).length > 0
-        var body = action === 'confirm'
-          ? (hasAttachedFiles ? { projectId: projectId || '', deferLaunch: true } : { projectId: projectId || '' })
-          : action === 'dismiss' ? {} : { note: '看板驳回' }
-        if (action === 'confirm' && candidate && candidate.taskId) {
-          body.targetTaskId = candidate.taskId
-          body.intent = candidate.intent || 'append'
-        }
-        hubFetch('/ingress/pending/' + row.id + '/' + action, { method: 'POST', body: body })
+        var isNewWs = action === 'confirm' && candidate && candidate.kind === 'new-workspace'
+        var targetSessionId = (action === 'confirm' && candidate && candidate.targetSessionId) ? String(candidate.targetSessionId) : ''
+        var stagedFiles = pendingFor('pending:' + row.id)
+        var hasAttachedFiles = action === 'confirm' && stagedFiles.length > 0 && !isNewWs
+        var prep = isNewWs ? encodeFilesToBase64(stagedFiles) : Promise.resolve([])
+        prep.then(function (uploadedFiles) {
+          var body = action === 'confirm'
+            ? (hasAttachedFiles ? { projectId: projectId || '', deferLaunch: true } : { projectId: projectId || '' })
+            : action === 'dismiss' ? {} : { note: '看板驳回' }
+          if (isNewWs) {
+            body.createWorkspace = {
+              path: candidate.path || '',
+              title: candidate.title || '',
+              parentWorkspaceId: candidate.parentWorkspaceId || '',
+              explicit: candidate.explicit === true
+            }
+            if (uploadedFiles.length) body.uploadedFiles = uploadedFiles
+          } else if (action === 'confirm' && targetSessionId) {
+            body.targetSessionId = targetSessionId
+            if (candidate && candidate.taskId) {
+              body.targetTaskId = candidate.taskId
+              body.intent = candidate.intent || 'append'
+            }
+          } else if (action === 'confirm' && candidate && candidate.taskId) {
+            body.targetTaskId = candidate.taskId
+            body.intent = candidate.intent || 'append'
+          }
+          return hubFetch('/ingress/pending/' + row.id + '/' + action, { method: 'POST', body: body })
+        })
           .then(function (result) {
+            setPendingPicker(function (prev) { return prev && prev.row && prev.row.id === row.id ? null : prev })
             if (action === 'confirm' && result && result.task) {
-              /* 待确认项落卡后，把寄存在队列项上的附件转到这张卡。 */
+              /* 待确认项落卡后，把寄存在队列项上的附件转到这张卡；若已随新建工作区放入目录则直接清理暂存。 */
               var confirmedKey = String(result.task.legacyCardId || result.task.id || '').slice(0, 64)
-              if (confirmedKey) movePendingFiles('pending:' + row.id, confirmedKey)
+              var placedCnt = (result.placedFiles && Array.isArray(result.placedFiles.placed)) ? result.placedFiles.placed.length : 0
+              if (isNewWs && placedCnt > 0) clearPendingFiles('pending:' + row.id)
+              else if (confirmedKey) movePendingFiles('pending:' + row.id, confirmedKey)
               /* 服务端 /confirm 已在落卡后直接 launchTask（除非前端带了本地附件传 deferLaunch:true）。
                * 若 result.launch.ok 为真，绝不能再二次调 launchCard——否则前端去抢已被 hub-auto 占用的
                * 会话会抛「无法核实该会话当前的执行轮次」，写入假 launchError 把卡拉回「待执行栏」。 */
               var serverLaunched = !!(result.launch && result.launch.ok)
-              var isAppend = !!(result.decision && result.decision.action === 'append')
-              var pendingWillLaunch = hubState.mode === 'hub' && !!confirmedKey && !isAppend && !serverLaunched
-              setNotice((isAppend ? '已追加到：'
+              var deliveredDirect = !!(result.delivery && result.delivery.delivered)
+              var isAppend = !!(result.decision && result.decision.action === 'append') || !!targetSessionId
+              var pendingWillLaunch = hubState.mode === 'hub' && !!confirmedKey && !isAppend && !serverLaunched && !deliveredDirect
+              var wsPrefix = result.createdWorkspace
+                ? ('已新建工作区「' + (result.createdWorkspace.title || '') + '」' + (placedCnt ? '并放入 ' + placedCnt + ' 个文件 · ' : ' · '))
+                : ''
+              setNotice(wsPrefix + (isAppend ? '已追加到会话：'
                   : (serverLaunched || pendingWillLaunch ? '已落卡并启动：' : '已落卡：')) +
                 (result.task.title || row.text) +
                 (result.delivery
@@ -15562,8 +15980,390 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           .catch(function (error) {
             var message = (error && error.payload && error.payload.message) || (error && error.message)
             setSourcesError(message || '处理待确认项失败')
+            setPendingPicker(function (prev) { return prev && prev.row && prev.row.id === row.id ? Object.assign({}, prev, { error: message || '落卡失败' }) : prev })
             setSourcesBusy(false)
           })
+      }
+
+      function buildPickerWorkspaceTree() {
+        var nodes = (workspaceRegistryState && Array.isArray(workspaceRegistryState.nodes) && workspaceRegistryState.nodes.length)
+          ? workspaceRegistryState.nodes
+          : wsItems
+        var byId = {}
+        var kids = { '': [] }
+        for (var i = 0; i < nodes.length; i++) {
+          var n = nodes[i]
+          if (!n || !n.workspaceId) continue
+          if (n.status && n.status !== 'available') continue
+          byId[n.workspaceId] = {
+            workspaceId: n.workspaceId,
+            projectId: n.projectId || (hubState.projects && hubState.projects[n.workspaceId]) || '',
+            parentId: n.parentId || '',
+            title: (n.alias && String(n.alias).trim()) || (n.title && String(n.title).trim()) || (n.path ? String(n.path).split(/[\\/]/).pop() : n.workspaceId),
+            path: String(n.path || '')
+          }
+        }
+        Object.keys(byId).forEach(function (id) {
+          var node = byId[id]
+          var pid = (node.parentId && byId[node.parentId]) ? node.parentId : ''
+          node.parentId = pid
+          if (!kids[pid]) kids[pid] = []
+          kids[pid].push(id)
+        })
+        Object.keys(kids).forEach(function (pid) {
+          kids[pid].sort(function (a, b) { return byId[a].title.localeCompare(byId[b].title, 'zh-CN') })
+        })
+        function descCount(id) {
+          var total = 0
+          var stack = (kids[id] || []).slice()
+          var guard = 0
+          while (stack.length && guard++ < 1000) {
+            var next = stack.pop()
+            total += 1
+            var sub = kids[next] || []
+            for (var q = 0; q < sub.length; q++) stack.push(sub[q])
+          }
+          return total
+        }
+        function chainOf(wsId) {
+          var chain = []
+          var cur = wsId
+          var guard = 0
+          while (cur && byId[cur] && guard++ < 20) {
+            chain.unshift(cur)
+            cur = byId[cur].parentId || ''
+          }
+          return chain
+        }
+        return { byId: byId, kids: kids, descCount: descCount, chainOf: chainOf }
+      }
+
+      function sessionsForPickerWorkspace(wsId) {
+        if (!wsId) return []
+        var items = (sessionList && Array.isArray(sessionList.items)) ? sessionList.items : []
+        var archList = (wsState && Array.isArray(wsState.archivedSessionIds)) ? wsState.archivedSessionIds : []
+        var archMap = {}
+        for (var a = 0; a < archList.length; a++) archMap[archList[a]] = true
+        var list = []
+        var seen = {}
+        for (var i = 0; i < items.length; i++) {
+          var s = items[i]
+          if (!s || !s.id || archMap[s.id] || seen[s.id]) continue
+          var owner = brainOwner(s) || s.registeredWorkspaceId || ''
+          if (owner !== wsId) continue
+          seen[s.id] = true
+          list.push({
+            sessionId: s.id,
+            title: String(s.title || s.displayTitle || s.id).replace(/\s+/g, ' ').trim().slice(0, 64),
+            updatedAt: Number(s.updatedAt || s.createdAt || 0)
+          })
+        }
+        list.sort(function (a, b) { return b.updatedAt - a.updatedAt })
+        return list
+      }
+
+      function deriveDefaultNewWsName(row) {
+        var cands = Array.isArray(row && row.candidates) ? row.candidates : []
+        var sug = cands.find(function (c) { return c && c.kind === 'new-workspace' })
+        if (sug && sug.title && !/^(?:嗯+|你好|我是#|okok)/i.test(String(sug.title).trim())) {
+          return String(sug.title).trim().slice(0, 24)
+        }
+        var atts = Array.isArray(row && row.attachments) ? row.attachments : []
+        if (atts.length && atts[0] && atts[0].name) {
+          var n = String(atts[0].name).replace(/\.[^.]+$/, '').trim()
+          if (n.length >= 2) return n.slice(0, 24)
+        }
+        var m = /\[(?:文件|附件)\]\s*([^\r\n\]」]+)/.exec(String((row && row.text) || ''))
+        if (m && m[1]) {
+          var fn = m[1].replace(/\.[^.]+$/, '').trim()
+          if (fn.length >= 2) return fn.slice(0, 24)
+        }
+        return ''
+      }
+
+      function openPendingPicker(row) {
+        if (!row) return
+        if (pendingPicker && pendingPicker.row && pendingPicker.row.id === row.id) {
+          setPendingPicker(null)
+          return
+        }
+        var tree = buildPickerWorkspaceTree()
+        var cands = Array.isArray(row.candidates) ? row.candidates : []
+        var bestCand = cands.find(function (c) { return c && c.kind !== 'new-workspace' && Number(c.score) >= 0.5 && c.workspaceId && tree.byId[c.workspaceId] })
+        var defaultWsId = (bestCand && bestCand.workspaceId)
+          || (brainPick && tree.byId[brainPick] ? brainPick : '')
+          || ''
+        setPendingPicker({
+          row: row,
+          wsMode: 'pick',
+          workspaceId: defaultWsId,
+          openMenu: defaultWsId ? '' : 'ws:0',
+          newWsName: deriveDefaultNewWsName(row),
+          sessionMode: 'new',
+          targetSessionId: '',
+          error: ''
+        })
+      }
+
+      function submitPendingPicker() {
+        var pk = pendingPicker
+        if (!pk || !pk.row || sourcesBusy) return
+        var row = pk.row
+        var tree = buildPickerWorkspaceTree()
+        if (pk.wsMode === 'new') {
+          var name = String(pk.newWsName || '').replace(/[\\/:*?"<>|\r\n\t]/g, '').trim()
+          if (!name) {
+            setPendingPicker(Object.assign({}, pk, { error: '请输入新工作区名称' }))
+            return
+          }
+          var parentObj = pk.workspaceId ? tree.byId[pk.workspaceId] : null
+          var baseDir = (parentObj && parentObj.path) || cockpitRootDir || ''
+          if (!baseDir) {
+            setPendingPicker(Object.assign({}, pk, { error: '未找到母工作区目录或中枢根目录，请先选择一个母工作区' }))
+            return
+          }
+          var sep = baseDir.indexOf('\\') >= 0 ? '\\' : '/'
+          var cleanBase = baseDir.replace(/[\\/]+$/, '')
+          var targetPath = cleanBase + sep + name
+          setPendingPicker(Object.assign({}, pk, { error: '' }))
+          resolvePendingRow(row, 'confirm', '', {
+            kind: 'new-workspace',
+            path: targetPath,
+            title: name,
+            parentWorkspaceId: parentObj ? parentObj.workspaceId : '',
+            explicit: true
+          })
+          return
+        }
+        var chosenWs = pk.workspaceId ? tree.byId[pk.workspaceId] : null
+        if (!chosenWs) {
+          setPendingPicker(Object.assign({}, pk, { error: '请先逐级选择一个目标工作区', openMenu: 'ws:0' }))
+          return
+        }
+        if (pk.sessionMode === 'pick' && !pk.targetSessionId) {
+          setPendingPicker(Object.assign({}, pk, { error: '请选择一个已有会话，或切回「新建会话」', openMenu: 'session' }))
+          return
+        }
+        setPendingPicker(Object.assign({}, pk, { error: '' }))
+        var pidPromise = chosenWs.projectId ? Promise.resolve(chosenWs.projectId) : hubEnsureProject(chosenWs.workspaceId)
+        pidPromise.then(function (pid) {
+          if (pk.sessionMode === 'pick') {
+            resolvePendingRow(row, 'confirm', pid, {
+              kind: 'session',
+              targetSessionId: pk.targetSessionId
+            })
+          } else {
+            resolvePendingRow(row, 'confirm', pid, null)
+          }
+        }).catch(function (err) {
+          setPendingPicker(function (prev) { return prev ? Object.assign({}, prev, { error: (err && err.message) || '注册目标工作区失败' }) : prev })
+        })
+      }
+
+      function renderPendingPicker(row) {
+        if (!pendingPicker || !pendingPicker.row || pendingPicker.row.id !== row.id) return null
+        var pk = pendingPicker
+        var tree = buildPickerWorkspaceTree()
+        var chain = tree.chainOf(pk.workspaceId)
+        var optionsAtDepth = function (depth) {
+          if (depth <= 0) return (tree.kids[''] || []).slice()
+          var pid = chain[depth - 1]
+          return pid ? (tree.kids[pid] || []).slice() : []
+        }
+        var levelName = function (depth) {
+          return depth <= 0 ? '母工作区' : depth === 1 ? '次一级工作区' : '更深一级'
+        }
+        var nextDepth = chain.length
+        var nextOpts = optionsAtDepth(nextDepth)
+        var openWsDepth = String(pk.openMenu || '').indexOf('ws:') === 0 ? Number(String(pk.openMenu).slice(3)) : -1
+        var openWsOpts = openWsDepth >= 0 ? optionsAtDepth(openWsDepth) : []
+        var openWsChosen = openWsDepth >= 0 ? (chain[openWsDepth] || '') : ''
+
+        var curWs = pk.workspaceId ? tree.byId[pk.workspaceId] : null
+        var wsSessions = (pk.wsMode === 'pick' && curWs) ? sessionsForPickerWorkspace(curWs.workspaceId) : []
+        var pickedSessObj = pk.targetSessionId ? wsSessions.find(function (s) { return s.sessionId === pk.targetSessionId }) : null
+
+        var baseDir = (curWs && curWs.path) || cockpitRootDir || ''
+        var sep = baseDir.indexOf('\\') >= 0 ? '\\' : '/'
+        var cleanNewName = String(pk.newWsName || '').replace(/[\\/:*?"<>|\r\n\t]/g, '').trim()
+        var previewPath = baseDir && cleanNewName
+          ? (baseDir.replace(/[\\/]+$/, '') + sep + cleanNewName)
+          : baseDir
+        var fileCount = (Array.isArray(row.attachments) ? row.attachments.length : 0) + pendingFor('pending:' + row.id).length
+        if (!fileCount && /\[(?:文件|附件)\]/.test(String(row.text || ''))) {
+          var fm = String(row.text || '').match(/\[(?:文件|附件)\]/g)
+          fileCount = fm ? fm.length : 0
+        }
+
+        return h('div', { className: 'dtb-pending-picker', onPointerDown: stopEvent },
+          h('div', { className: 'dtb-pending-picker-sec' },
+            h('div', { className: 'dtb-pending-picker-row' },
+              h('span', { className: 'dtb-pending-picker-lbl' }, pk.wsMode === 'new' ? '1. 新建位置（选择母工作区）' : '1. 工作区（层层选择）')),
+            h('div', { className: 'dtb-pending-chipbar' },
+              h('button', {
+                type: 'button',
+                className: 'dtb-brain-focuschip hub' + (!pk.workspaceId ? ' on' : ''),
+                title: '回到根目录，从母工作区开始选',
+                onClick: function () {
+                  setPendingPicker(Object.assign({}, pk, {
+                    workspaceId: '',
+                    targetSessionId: '',
+                    sessionMode: 'new',
+                    openMenu: pk.openMenu === 'ws:0' && !pk.workspaceId ? '' : 'ws:0',
+                    error: ''
+                  }))
+                }
+              }, '根目录'),
+              chain.map(function (id, depth) {
+                var isOpen = openWsDepth === depth
+                var cnt = tree.descCount(id)
+                return h('button', {
+                  key: 'pk-chain-' + id,
+                  type: 'button',
+                  className: 'dtb-brain-focuschip on' + (isOpen ? ' open' : ''),
+                  title: '「' + tree.byId[id].title + '」第 ' + (depth + 1) + ' 级 · 点击切换同级',
+                  onClick: function () {
+                    setPendingPicker(Object.assign({}, pk, { openMenu: isOpen ? '' : ('ws:' + depth), error: '' }))
+                  }
+                }, tree.byId[id].title, cnt ? h('b', {}, String(cnt)) : null)
+              }),
+              nextOpts.length
+                ? h('button', {
+                    key: 'pk-next',
+                    type: 'button',
+                    className: 'dtb-brain-focuschip next' + (openWsDepth === nextDepth ? ' open' : ''),
+                    title: '选择' + levelName(nextDepth) + '（' + nextOpts.length + ' 个）',
+                    onClick: function () {
+                      setPendingPicker(Object.assign({}, pk, { openMenu: openWsDepth === nextDepth ? '' : ('ws:' + nextDepth), error: '' }))
+                    }
+                  }, levelName(nextDepth), h('b', {}, String(nextOpts.length)))
+                : null,
+              h('button', {
+                key: 'pk-create-ws',
+                type: 'button',
+                className: 'dtb-brain-focuschip create' + (pk.wsMode === 'new' ? ' on' : ''),
+                title: pk.wsMode === 'new' ? '取消新建，改为落到已有工作区' : '在当前选中目录下新建子工作区',
+                onClick: function () {
+                  var nextMode = pk.wsMode === 'new' ? 'pick' : 'new'
+                  setPendingPicker(Object.assign({}, pk, {
+                    wsMode: nextMode,
+                    sessionMode: 'new',
+                    targetSessionId: '',
+                    openMenu: '',
+                    error: ''
+                  }))
+                }
+              }, pk.wsMode === 'new' ? '✓ 新建工作区' : '＋ 新建工作区')),
+            openWsDepth >= 0
+              ? h('div', { className: 'dtb-pending-chipmenu', role: 'menu', 'aria-label': levelName(openWsDepth) },
+                  openWsOpts.length
+                    ? openWsOpts.map(function (id) {
+                        var node = tree.byId[id]
+                        var cnt = tree.descCount(id)
+                        var isOn = id === openWsChosen
+                        return h('button', {
+                          key: 'pk-opt-' + id,
+                          type: 'button',
+                          role: 'menuitemradio',
+                          className: 'dtb-brain-focusopt' + (isOn ? ' on' : ''),
+                          title: node.path || node.title,
+                          onClick: function () {
+                            setPendingPicker(Object.assign({}, pk, {
+                              workspaceId: id,
+                              targetSessionId: '',
+                              sessionMode: 'new',
+                              openMenu: '',
+                              error: ''
+                            }))
+                          }
+                        }, h('span', {}, node.title), cnt ? h('b', {}, String(cnt)) : null)
+                      })
+                    : h('div', { className: 'dtb-brain-focusempty' }, '没有下一级工作区'))
+              : null,
+            pk.wsMode === 'new'
+              ? h('div', { className: 'dtb-pending-picker-sec' },
+                  h('input', {
+                    type: 'text',
+                    className: 'dtb-pending-picker-input',
+                    placeholder: '输入新工作区文件夹名…',
+                    value: pk.newWsName,
+                    onChange: function (e) { setPendingPicker(Object.assign({}, pk, { newWsName: e.target.value, error: '' })) }
+                  }),
+                  previewPath
+                    ? h('div', { className: 'dtb-pending-picker-hint' },
+                        '路径：' + previewPath + (fileCount ? '（将自动放入 ' + fileCount + ' 个文件）' : ''))
+                    : null)
+              : null),
+          h('div', { className: 'dtb-pending-picker-sec' },
+            h('div', { className: 'dtb-pending-picker-row' },
+              h('span', { className: 'dtb-pending-picker-lbl' }, '2. 会话')),
+            pk.wsMode === 'new'
+              ? h('div', { className: 'dtb-pending-picker-hint' }, '新建工作区后自动创建新会话')
+              : !curWs
+                ? h('div', { className: 'dtb-pending-picker-hint' }, '请先在上方选择一个工作区')
+                : h('div', { className: 'dtb-pending-picker-sec' },
+                    h('div', { className: 'dtb-pending-chipbar' },
+                      h('button', {
+                        type: 'button',
+                        className: 'dtb-brain-focuschip' + (pk.sessionMode === 'new' ? ' on' : ''),
+                        onClick: function () {
+                          setPendingPicker(Object.assign({}, pk, { sessionMode: 'new', targetSessionId: '', openMenu: '', error: '' }))
+                        }
+                      }, '新建会话'),
+                      h('button', {
+                        type: 'button',
+                        className: 'dtb-brain-focuschip ' + (pk.sessionMode === 'pick' ? 'on' : 'next') + (pk.openMenu === 'session' ? ' open' : ''),
+                        title: wsSessions.length ? '选择该工作区已有会话（' + wsSessions.length + ' 个）' : '该工作区暂无已有会话',
+                        onClick: function () {
+                          if (!wsSessions.length) return
+                          var isOpen = pk.openMenu === 'session'
+                          setPendingPicker(Object.assign({}, pk, {
+                            sessionMode: 'pick',
+                            targetSessionId: pk.targetSessionId || wsSessions[0].sessionId,
+                            openMenu: isOpen ? '' : 'session',
+                            error: ''
+                          }))
+                        }
+                      },
+                        pk.sessionMode === 'pick' && pickedSessObj ? pickedSessObj.title : '已有会话',
+                        h('b', {}, String(wsSessions.length)))),
+                    pk.openMenu === 'session'
+                      ? h('div', { className: 'dtb-pending-chipmenu', role: 'menu', 'aria-label': '选择已有会话' },
+                          wsSessions.length
+                            ? wsSessions.map(function (s) {
+                                var isOn = s.sessionId === pk.targetSessionId
+                                return h('button', {
+                                  key: 'pk-sess-' + s.sessionId,
+                                  type: 'button',
+                                  role: 'menuitemradio',
+                                  className: 'dtb-brain-focusopt' + (isOn ? ' on' : ''),
+                                  title: s.title,
+                                  onClick: function () {
+                                    setPendingPicker(Object.assign({}, pk, {
+                                      sessionMode: 'pick',
+                                      targetSessionId: s.sessionId,
+                                      openMenu: '',
+                                      error: ''
+                                    }))
+                                  }
+                                }, h('span', {}, s.title), s.updatedAt ? h('b', {}, fmtClock(s.updatedAt)) : null)
+                              })
+                            : h('div', { className: 'dtb-brain-focusempty' }, '该工作区暂无已有会话'))
+                      : null)),
+          pk.error ? h('div', { className: 'dtb-pending-picker-err' }, pk.error) : null,
+          h('div', { className: 'dtb-pending-picker-foot' },
+            h('button', {
+              type: 'button',
+              className: 'dtb-src-switch',
+              disabled: sourcesBusy,
+              onClick: function () { setPendingPicker(null) }
+            }, '取消'),
+            h('button', {
+              type: 'button',
+              className: 'dtb-src-switch on',
+              disabled: sourcesBusy,
+              onClick: submitPendingPicker
+            }, pk.wsMode === 'new' ? '新建并落卡' : (pk.sessionMode === 'pick' ? '落入所选会话' : '确认落卡'))))
       }
 
       useEffect(function () {
@@ -20286,29 +21086,18 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
        *
        * 宿主只把原生提问 / 权限登记进 uiSessionSvc.sessionStatus；dsh-ntr 把
        * 自己那批 ask 存在插件内部的前端 state 里，靠 permission/request 事件
-       * 维护——工作台是另一个插件，既收不到那些帧，也没有接口可问，所以
-       * ACP 会话的待确认在工作台一直是 0（用户实测：只在 DSH 设置 → NTR
-       * 页面能看到）。
+       * 维护——工作台是另一个插件，既收不到那些帧，所以 ACP 会话的待确认在
+       * 工作台一直是 0。
        *
-       * 更麻烦的是 /acp-RPC 那类请求没有 dshSessionId（ntr 源码原话：没有对话，
-       * 卡片只放在设置页），所以连「点进去切到那个会话」都做不到。
-       *
-       * 2026-12-10：给 dsh-ntr 加了只读端点 permission/list，从宿主侧的
-       * PermissionLedger 直接列出全部待确认。这里定时拉一份，和原生那两批
-       * 合并展示；作答仍走 NTR 自己的 permission/respond。 */
+       * 2026-12-10：老版本本地补丁端点为 permission/list。
+       * 2026-12-23：dsh-ntr 0.8.4 官方已内置同一只读端点，改名为 pending/list；
+       * 这里优先调 pending/list，失败/不支持时自动回退 permission/list 兼容老版本。
+       * 作答仍走 NTR 自己的 permission/respond。 */
       function fetchAcpPending() {
         var rpc = connectionSvc && connectionSvc.rpc
         if (!rpc || typeof rpc.call !== 'function') return
-        var request = null
-        try {
-          request = rpc.call('/acp', 'permission/list', {})
-        } catch (error) {
-          /* 老版本 ntr 没有这个端点：静默跳过，不打扰用户。 */
-          return
-        }
-        if (!request || typeof request.then !== 'function') return
-        request.then(function (result) {
-          if (!result || result.ok !== true) return
+        function applyResult(result) {
+          if (!result || result.ok !== true) return false
           var value = result.value || {}
           var perms = Array.isArray(value.permissions) ? value.permissions : []
           var elicits = Array.isArray(value.elicitations) ? value.elicitations : []
@@ -20351,7 +21140,30 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
             })
           })
           setAcpPending(rows)
-        }).catch(function () { /* 拉不到就保持上一次结果 */ })
+          return true
+        }
+        function callEndpoint(endpoint) {
+          try {
+            var p = rpc.call('/acp', endpoint, {})
+            return (p && typeof p.then === 'function') ? p : null
+          } catch (error) {
+            return null
+          }
+        }
+        var primary = callEndpoint('pending/list')
+        if (!primary) {
+          var legacyOnly = callEndpoint('permission/list')
+          if (legacyOnly) legacyOnly.then(applyResult).catch(function () {})
+          return
+        }
+        primary.then(function (result) {
+          if (applyResult(result)) return
+          var fallback = callEndpoint('permission/list')
+          if (fallback) fallback.then(applyResult).catch(function () {})
+        }).catch(function () {
+          var fallback = callEndpoint('permission/list')
+          if (fallback) fallback.then(applyResult).catch(function () {})
+        })
       }
 
       function nativeQuestionOf(sid) {        if (!sid || !uiSessionSvc || !uiSessionSvc.sessionStatus) return null
@@ -20777,12 +21589,14 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           ),
           ingressResult && h('div', { className: 'dtb-ingress-msg ' + (ingressResult.kind || '') },
             h('span', {}, ingressResult.text),
-            (ingressResult.candidates || []).map(function (item) {
+            (ingressResult.candidates || []).map(function (item, idx) {
               return h('button', {
-                key: item.projectId + ':' + (item.taskId || ''),
+                key: (item.projectId || item.kind || 'c') + ':' + (item.taskId || idx),
                 className: 'dtb-ingress-pick',
-                title: item.reason ? '模型理由：' + item.reason : '把这条需求落到这个工作区',
-                onClick: function () { submitIngress(item.projectId, item.taskId, item.intent) }
+                title: item.createWorkspace && item.createWorkspace.path
+                  ? ('新建目录并放入文件：' + item.createWorkspace.path)
+                  : (item.reason ? '模型理由：' + item.reason : '把这条需求落到这个工作区'),
+                onClick: function () { submitIngress(item.projectId, item.taskId, item.intent, item.createWorkspace || null) }
               }, item.text)
             }),
             ingressResult.hint && h('span', { className: 'dtb-ingress-hint' }, ingressResult.hint),
@@ -23538,9 +24352,9 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                       row.sender ? h('span', { className: 'dtb-src-key' }, row.sender) : null),
                     h('div', { className: 'dtb-pending-text' }, row.text),
                     h('div', { className: 'dtb-pending-actions' },
-                      (row.candidates || []).slice(0, 3).map(function (item) {
+                      pickPendingDisplayCandidates(row.candidates).map(function (item, cIdx) {
                         return h('button', {
-                          key: item.projectId,
+                          key: (item.projectId || '') + ':' + (item.taskId || cIdx),
                           className: 'dtb-ingress-pick',
                           disabled: sourcesBusy,
                           title: item.reason ? '模型理由：' + item.reason : '落到这个工作区',
@@ -23551,9 +24365,9 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                       h('button', {
                         className: 'dtb-src-switch on',
                         disabled: sourcesBusy,
-                        title: '落到上面选中的工作区并建卡（不选就按中枢判定）',
-                        onClick: function () { resolvePendingRow(row, 'confirm', '') }
-                      }, '落卡'),
+                        title: '自定义选择/新建工作区与会话并落卡',
+                        onClick: function () { openPendingPicker(row) }
+                      }, pendingPicker && pendingPicker.row && pendingPicker.row.id === row.id ? '收起' : '自定义'),
                       h('button', {
                         className: 'dtb-src-switch',
                         disabled: sourcesBusy,
@@ -23565,7 +24379,8 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                         disabled: sourcesBusy,
                         title: '驳回：记一条负面证据，影响后续同类需求的归属判断',
                         onClick: function () { resolvePendingRow(row, 'reject', '') }
-                      }, '驳回')))
+                      }, '驳回')),
+                    renderPendingPicker(row))
                 }))
           : null
         /* ── 子脑图筛选器（层层筛选，工作区脑图与贾维斯 3D 视图共用） ─────────
@@ -23751,6 +24566,62 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                * 只要有任务正在运行/排队/等待审批，JARVIS 3D 核心就会立刻点亮并跟踪！ */
               var jLiveRuns = []
               var jSeenSid = {}
+              function resolveRunAgentModel(sid, sObj, acpRow) {
+                var aName = ''
+                var mName = ''
+                var followInfo = sid && brainFollowAcpMap ? brainFollowAcpMap[sid] : null
+                var isAcpRun = !!(
+                  (acpRow && acpRow.mode === 'acp') ||
+                  (followInfo && followInfo.acpMode) ||
+                  (sObj && typeof isAcpSessionSummary === 'function' && isAcpSessionSummary(sObj))
+                )
+                if (isAcpRun) {
+                  var agId = (followInfo && followInfo.agentId) || (acpRow && acpRow.agentId) || defaultAcpAgentId || ''
+                  if (agId) {
+                    aName = agId
+                    if (Array.isArray(acpAgents)) {
+                      for (var rai = 0; rai < acpAgents.length; rai++) {
+                        if (acpAgents[rai] && acpAgents[rai].id === agId) {
+                          aName = acpAgents[rai].title || agId
+                          break
+                        }
+                      }
+                    }
+                  } else {
+                    aName = 'ACP'
+                  }
+                  var acpModId = (followInfo && followInfo.modelId) || ''
+                  if (acpModId) {
+                    mName = (typeof acpModelLabel === 'function' ? acpModelLabel(agId, acpModId) : '') || acpModId
+                  }
+                } else {
+                  // 标准模式也统一标识为 DSH
+                  aName = 'DSH'
+                }
+                if (!mName && sObj && sObj.projectionValues && sObj.projectionValues.modelSelection) {
+                  var ms = sObj.projectionValues.modelSelection
+                  var pickM = ms.lastUsed || ms.selected || null
+                  if (pickM && typeof pickM === 'object') {
+                    if (pickM.model) mName = String(pickM.model)
+                  }
+                }
+                if (!mName && board && Array.isArray(board.columns)) {
+                  for (var rci = 0; rci < board.columns.length && !mName; rci++) {
+                    var rCards = board.columns[rci] && Array.isArray(board.columns[rci].cards) ? board.columns[rci].cards : []
+                    for (var rkj = 0; rkj < rCards.length; rkj++) {
+                      var rc = rCards[rkj]
+                      if (!rc || (rc.sessionId !== sid && rc.assignmentSessionId !== sid)) continue
+                      if (isAcpRun && !aName && rc.acpAgent) aName = String(rc.acpAgent)
+                      if (rc.acpModel) mName = String(rc.acpModel)
+                      else if (rc.modelId) mName = String(rc.modelId)
+                      break
+                    }
+                  }
+                }
+                var shortM = String(mName || '').replace(/^[^/@]+[@/]/, '').slice(0, 20)
+                var shortA = String(aName || '').slice(0, 14)
+                return { agent: shortA, model: shortM, agentModelLabel: (shortA && shortM) ? (shortA + ' · ' + shortM) : (shortM || shortA) }
+              }
               if (Array.isArray(sessionList)) {
                 sessionList.forEach(function (s) {
                   if (!s) return
@@ -23760,10 +24631,14 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                   var isRun = !!(s.running || s.state === 'running' || s.busy || (acpRow && acpRow.running))
                   if (!isRun) return
                   jSeenSid[sid] = true
+                  var rm = resolveRunAgentModel(sid, s, acpRow)
                   jLiveRuns.push({
                     sid: sid,
                     title: s.title || s.displayTitle || (acpRow && acpRow.title) || sid.slice(0, 18),
                     tag: acpRow && acpRow.running ? 'ACP' : '运行中',
+                    agent: rm.agent,
+                    model: rm.model,
+                    agentModelLabel: rm.agentModelLabel,
                     warn: false
                   })
                 })
@@ -23774,7 +24649,16 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                   var acpRow = brainAcpRuns[sid]
                   if (acpRow && acpRow.running) {
                     jSeenSid[sid] = true
-                    jLiveRuns.push({ sid: sid, title: acpRow.title || sid.slice(0, 18), tag: 'ACP', warn: false })
+                    var rmA = resolveRunAgentModel(sid, null, acpRow)
+                    jLiveRuns.push({
+                      sid: sid,
+                      title: acpRow.title || sid.slice(0, 18),
+                      tag: 'ACP',
+                      agent: rmA.agent,
+                      model: rmA.model,
+                      agentModelLabel: rmA.agentModelLabel,
+                      warn: false
+                    })
                   }
                 })
               }
@@ -23866,14 +24750,15 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
               if (Array.isArray(drawItems)) {
                 drawItems.forEach(function (diW) {
                   if (!diW || !diW.id) return
-                  var entryW = { wsId: diW.id, label: String(diW.title || wsLabel(diW.id) || diW.id).slice(0, 14), sid: '', active: false, running: false, sessions: [] }
+                  var entryW = { wsId: diW.id, label: String(diW.title || wsLabel(diW.id) || diW.id).slice(0, 14), sid: '', active: false, running: false, sessions: [], runAgentModels: [] }
                   jWsMap[diW.id] = entryW
                   jOrbitWorkspaces.push(entryW)
                 })
               }
               // 把脑图同源的可见对话框（satList + 实时运行中的 jLiveRuns）全部挂到对应工作区的伴生卫星
               var jLiveSidSet = {}
-              jLiveRuns.forEach(function (r) { jLiveSidSet[r.sid] = 1 })
+              var jLiveRunMap = {}
+              jLiveRuns.forEach(function (r) { jLiveSidSet[r.sid] = 1; jLiveRunMap[r.sid] = r })
               var jChatSeen = {}
               var jChatTotal = 0
               function attachOrbitChat(sidS, widS, titleS, isRunS, isLitS) {
@@ -23883,14 +24768,22 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                 var targetW = widS ? jWsMap[widS] : null
                 if (!targetW && lit && (!focusRootNow || sidS === jSelectedSid)) {
                   var wKeyFallback = widS || sidS
-                  targetW = jWsMap[wKeyFallback] || { wsId: widS || '', label: String((widS && wsLabel(widS)) || titleS || sidS.slice(0, 10)).slice(0, 14), sid: sidS, active: true, running: !!isRunS, sessions: [] }
+                  targetW = jWsMap[wKeyFallback] || { wsId: widS || '', label: String((widS && wsLabel(widS)) || titleS || sidS.slice(0, 10)).slice(0, 14), sid: sidS, active: true, running: !!isRunS, sessions: [], runAgentModels: [] }
                   if (!jWsMap[wKeyFallback]) { jWsMap[wKeyFallback] = targetW; jOrbitWorkspaces.unshift(targetW) }
                 }
                 if (!targetW) return
                 jChatTotal += 1
                 if (lit) {
                   targetW.active = true
-                  if (isRunS) targetW.running = true
+                  if (isRunS) {
+                    targetW.running = true
+                    var liveInfoW = jLiveRunMap[sidS]
+                    var amLabelW = liveInfoW && liveInfoW.agentModelLabel ? String(liveInfoW.agentModelLabel).trim() : ''
+                    if (amLabelW) {
+                      if (!Array.isArray(targetW.runAgentModels)) targetW.runAgentModels = []
+                      if (targetW.runAgentModels.indexOf(amLabelW) < 0) targetW.runAgentModels.push(amLabelW)
+                    }
+                  }
                   if (!targetW.sid) targetW.sid = sidS
                 }
                 var chatItem = { sid: sidS, label: String(titleS || sidS.slice(0, 12)).slice(0, 14), active: lit }
@@ -23916,22 +24809,66 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
               }
               if (jSelectedWs && jWsMap[jSelectedWs]) jWsMap[jSelectedWs].active = true
               var jActiveSkills = {} // skillName(lower) → sid，反查点亮核内对应的技能弧段
-              /* 多路径识别技能命中：SKILL.md 路径 / <skill_content> 注入块 / Base directory 行 /
-               * /斜杠命令 / skill 工具参数。DSH 常把技能正文直接注入对话，不会再发 SKILL.md 路径的 tool/call。 */
-              function markSkillHit(rawText, tName, sid, sink) {
+              var jRunActiveSkills = {} // 仅运行态命中的技能（写入 12s 余韵表，避免选中态切会话串台）
+              var jExplicitSkills = {} // 明确通过 SKILL.md / <skill_content> / skill 工具命中的原始技能名（供按需补入 ACP 内置技能）
+              /* 多路径识别技能命中：SKILL.md 路径（兼容 Windows JSON 双反斜杠 \\） / <skill_content> /
+               * Base directory 行 / skill 工具参数；/斜杠命令仅在 user/message 文本里识别，避免误匹配路径参数。 */
+              function markSkillHit(rawText, tName, sid, sink, allowSlash) {
                 var out = sink || jActiveSkills
                 var raw = String(rawText || ''), m
-                var pRe = /[/\\]([A-Za-z0-9_.-]{2,40})[/\\]SKILL\.md/gi
-                while ((m = pRe.exec(raw)) !== null) out[m[1].toLowerCase()] = sid
+                var pRe = /[/\\]+([A-Za-z0-9_.-]{2,40})[/\\]+SKILL\.md/gi
+                while ((m = pRe.exec(raw)) !== null) {
+                  var k1 = m[1].toLowerCase()
+                  out[k1] = sid
+                  if (!jExplicitSkills[k1]) jExplicitSkills[k1] = m[1]
+                }
                 var tagRe = /<skill_content[^>]*\bname=["']([A-Za-z0-9_.-]{2,40})["']/gi
-                while ((m = tagRe.exec(raw)) !== null) out[m[1].toLowerCase()] = sid
-                var baseRe = /Base directory for this skill:\s*[^\r\n]*?[/\\]([A-Za-z0-9_.-]{2,40})\s*$/gim
-                while ((m = baseRe.exec(raw)) !== null) out[m[1].toLowerCase()] = sid
-                var slashRe = /(?:^|\s)\/([A-Za-z0-9_.-]{2,40})/g
-                while ((m = slashRe.exec(raw)) !== null) out[m[1].toLowerCase()] = sid
-                if (/^skill$/i.test(String(tName || ''))) {
-                  var argRe = /["']?(?:name|skill|skillName)["']?\s*[:=]\s*["']([A-Za-z0-9_.-]{2,40})["']/gi
-                  while ((m = argRe.exec(raw)) !== null) out[m[1].toLowerCase()] = sid
+                while ((m = tagRe.exec(raw)) !== null) {
+                  var k2 = m[1].toLowerCase()
+                  out[k2] = sid
+                  if (!jExplicitSkills[k2]) jExplicitSkills[k2] = m[1]
+                }
+                var baseRe = /Base directory for this skill:\s*[^\r\n]*?[/\\]+([A-Za-z0-9_.-]{2,40})\s*$/gim
+                while ((m = baseRe.exec(raw)) !== null) {
+                  var k3 = m[1].toLowerCase()
+                  out[k3] = sid
+                  if (!jExplicitSkills[k3]) jExplicitSkills[k3] = m[1]
+                }
+                if (allowSlash) {
+                  var slashRe = /(?:^|\s)\/([A-Za-z0-9_.-]{2,40})(?=\s|$)/g
+                  while ((m = slashRe.exec(raw)) !== null) out[m[1].toLowerCase()] = sid
+                }
+                if (/^(?:skill|use_skill|load_skill|invoke_skill|read_skill)$/i.test(String(tName || ''))) {
+                  var argRe = /["']?(?:name|skill|skillName|slug)["']?\s*[:=]\s*["']([A-Za-z0-9_.-]{2,40})["']/gi
+                  while ((m = argRe.exec(raw)) !== null) {
+                    var k4 = m[1].toLowerCase()
+                    out[k4] = sid
+                    if (!jExplicitSkills[k4]) jExplicitSkills[k4] = m[1]
+                  }
+                }
+              }
+              function scanEventForSkills(evObj, sid, sink) {
+                var dObj = evObj && evObj.data
+                if (!evObj || !dObj) return
+                var eType = String(evObj.type || '')
+                if (eType === 'user/message') {
+                  var uStr = typeof dObj.text === 'string' ? dObj.text : JSON.stringify(dObj.content || dObj.message || '')
+                  markSkillHit(uStr, '', sid, sink, true)
+                } else if (eType === 'tool/call') {
+                  var argStr = typeof dObj.argsRaw === 'string' ? dObj.argsRaw : (typeof dObj.arguments === 'string' ? dObj.arguments : JSON.stringify(dObj.arguments || dObj.args || ''))
+                  markSkillHit(argStr, dObj.name || dObj.tool || dObj.title || '', sid, sink, false)
+                } else if (eType === 'tool/result') {
+                  var resStr = typeof dObj.text === 'string' ? dObj.text : JSON.stringify(dObj.message || dObj.result || dObj.output || dObj.content || '')
+                  markSkillHit(resStr, '', sid, sink, false)
+                } else if (eType === 'assistant/message' && dObj.message && Array.isArray(dObj.message.content)) {
+                  dObj.message.content.forEach(function (blk) {
+                    if (!blk || (blk.type !== 'tool_use' && blk.type !== 'tool-call' && blk.type !== 'mcp_tool_use')) return
+                    var bStr = typeof blk.arguments === 'string' ? blk.arguments : JSON.stringify(blk.input || blk.arguments || blk.args || '')
+                    markSkillHit(bStr, blk.name || blk.tool || '', sid, sink, false)
+                  })
+                } else if (/^(?:system|context|turn\/context)/i.test(eType)) {
+                  var sysStr = typeof dObj.text === 'string' ? dObj.text : JSON.stringify(dObj)
+                  markSkillHit(sysStr, '', sid, sink, false)
                 }
               }
               var jActiveToolMap = {} // toolName(lower) → { label, active, warn, sid }，支持 ACP 解包 + 本轮调用余韵高亮
@@ -23975,7 +24912,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                     var tName = unwrapToolName(name, raw)
                     openCalls[cid] = { name: tName, raw: raw }
                     turnTools.push({ cid: cid, name: tName, raw: raw })
-                    markSkillHit(raw, tName, run.sid)
+                    markSkillHit(raw, tName, run.sid, jRunActiveSkills, false)
                     var mHit = raw.match(/(KEY\.md|MEMORY\.md|CLAUDE\.md|AGENTS\.md|[\u4e00-\u9fa5A-Za-z0-9_-]{2,18}\.md)/i)
                     if (mHit && !/SKILL\.md/i.test(mHit[1]) && !jMemSeen[mHit[1]]) {
                       jMemSeen[mHit[1]] = 1
@@ -23984,6 +24921,10 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                       jMemSeen[tName] = 1
                       jOrbitMemories.push({ label: tName.slice(0, 16), active: true })
                     }
+                  }
+                  // 先扫完整已采样事件窗口识别该会话本轮及前序轮次已加载的技能（追问时不再熄灭）
+                  for (var skScan = 0; skScan < ents.length; skScan++) {
+                    scanEventForSkills(ents[skScan] && ents[skScan].event, run.sid, jRunActiveSkills)
                   }
                   var startIdx = Math.max(0, ents.length - 70)
                   for (var tiScan = ents.length - 1; tiScan >= startIdx; tiScan--) {
@@ -23998,7 +24939,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                     if (!ev3 || !d3) continue
                     if (ev3.type === 'user/message') {
                       var uTxt = typeof d3.text === 'string' ? d3.text : JSON.stringify(d3.content || d3.message || '')
-                      markSkillHit(uTxt, '', run.sid)
+                      markSkillHit(uTxt, '', run.sid, jRunActiveSkills, true)
                     } else if (ev3.type === 'tool/call') {
                       var cid3 = String(d3.callId || ei3)
                       var tn3 = String(d3.name || d3.tool || d3.title || 'tool')
@@ -24035,6 +24976,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                   }
                 } catch (e) { /* 读不到事件窗口时静默跳过 */ }
               })
+              Object.keys(jRunActiveSkills).forEach(function (skLow) { jActiveSkills[skLow] = jRunActiveSkills[skLow] })
               /* 选中会话「已加载技能」：扫它更长的事件窗口（400 条）并缓存，
                * 会话空闲时对应技能弧段仍保持高亮，不依赖当前正在运行。 */
               if (jSelectedSid) {
@@ -24042,18 +24984,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                 var selSkills = {}
                 if (Array.isArray(selEnts)) {
                   selEnts.forEach(function (ent) {
-                    var evS = ent && ent.event, dS = evS && evS.data
-                    if (!evS || !dS) return
-                    if (evS.type === 'user/message') {
-                      markSkillHit(typeof dS.text === 'string' ? dS.text : JSON.stringify(dS.content || dS.message || ''), '', jSelectedSid, selSkills)
-                    } else if (evS.type === 'tool/call') {
-                      markSkillHit(typeof dS.argsRaw === 'string' ? dS.argsRaw : (typeof dS.arguments === 'string' ? dS.arguments : JSON.stringify(dS.arguments || dS.args || '')), dS.name || dS.tool || dS.title || '', jSelectedSid, selSkills)
-                    } else if (evS.type === 'assistant/message' && dS.message && Array.isArray(dS.message.content)) {
-                      dS.message.content.forEach(function (blk) {
-                        if (!blk || (blk.type !== 'tool_use' && blk.type !== 'tool-call' && blk.type !== 'mcp_tool_use')) return
-                        markSkillHit(typeof blk.arguments === 'string' ? blk.arguments : JSON.stringify(blk.input || blk.arguments || blk.args || ''), blk.name || blk.tool || '', jSelectedSid, selSkills)
-                      })
-                    }
+                    scanEventForSkills(ent && ent.event, jSelectedSid, selSkills)
                   })
                   jarvisSessionSkillsRef.current[jSelectedSid] = selSkills
                 } else {
@@ -24062,10 +24993,10 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                 }
                 Object.keys(selSkills).forEach(function (skLow) { if (!jActiveSkills[skLow]) jActiveSkills[skLow] = selSkills[skLow] })
               }
-              /* 技能命中写入余韵表（12 秒），避免 900ms 采样漏掉瞬时调用、也保证特效肉眼可见。 */
+              /* 仅把运行态命中的技能写入 12 秒余韵表（选中态历史技能不写全局余韵，避免切会话后串台假亮）。 */
               var jSkillNow = Date.now()
-              Object.keys(jActiveSkills).forEach(function (skLow) {
-                jarvisSkillGlowRef.current[skLow] = { at: jSkillNow, sid: jActiveSkills[skLow] }
+              Object.keys(jRunActiveSkills).forEach(function (skLow) {
+                jarvisSkillGlowRef.current[skLow] = { at: jSkillNow, sid: jRunActiveSkills[skLow] }
               })
               // 补充待审批工具（高亮琥珀警示）
               if (Array.isArray(acpPending)) {
@@ -24117,14 +25048,25 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                   }
                 })
               }
-              // 收集当前运行工作区所绑定的技能名，用于二轨微亮标识
+              // 收集当前运行/选中工作区所绑定的技能名，用于核内技能轨微亮标识（SKILL_INDEX.workspaces 是数组！）
               var jBoundSkills = {}
               jOrbitWorkspaces.forEach(function (wIt) {
                 if (!wIt || !wIt.active || !wIt.wsId) return
-                var wSkills = (SKILL_INDEX.workspaces && SKILL_INDEX.workspaces[wIt.wsId] && SKILL_INDEX.workspaces[wIt.wsId].skills) || []
+                var wsSkRow = null
+                if (Array.isArray(SKILL_INDEX.workspaces)) {
+                  for (var wsi = 0; wsi < SKILL_INDEX.workspaces.length; wsi++) {
+                    if (SKILL_INDEX.workspaces[wsi] && SKILL_INDEX.workspaces[wsi].workspaceId === wIt.wsId) {
+                      wsSkRow = SKILL_INDEX.workspaces[wsi]
+                      break
+                    }
+                  }
+                } else if (SKILL_INDEX.workspaces && SKILL_INDEX.workspaces[wIt.wsId]) {
+                  wsSkRow = SKILL_INDEX.workspaces[wIt.wsId]
+                }
+                var wSkills = (wsSkRow && Array.isArray(wsSkRow.skills)) ? wsSkRow.skills : []
                 wSkills.forEach(function (sn) { if (sn) jBoundSkills[String(sn).trim().toLowerCase()] = 1 })
               })
-              // 补充全部可用技能到独立的二轨（技能轨）：命中 jActiveSkills 时整段金色点亮并拉光束连线球心！
+              // 保持技能槽位顺序稳定（原地高亮，不再 unshift 跳位）；命中时整段点亮并拉光束连线球心
               if (Array.isArray(SKILL_INDEX.available)) {
                 SKILL_INDEX.available.forEach(function (sk) {
                   var rawSk = String((typeof sk === 'string' ? sk : (sk && (sk.name || sk.id || sk.title))) || '')
@@ -24135,12 +25077,19 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                   var isBound = !!jBoundSkills[skLow]
                   if (skName && !jSkillSeen[skLow]) {
                     jSkillSeen[skLow] = 1
-                    var itemS = { label: skName, active: !!hitSid, bound: isBound, sid: hitSid }
-                    if (hitSid) jOrbitSkills.unshift(itemS)
-                    else jOrbitSkills.push(itemS)
+                    jOrbitSkills.push({ label: skName, active: !!hitSid, bound: isBound, sid: hitSid })
                   }
                 })
               }
+              // 按需补入明确命中的内置/ACP 技能（只认 SKILL.md / <skill_content> / skill 工具，避免误匹配杂项）
+              Object.keys(jExplicitSkills).forEach(function (exLow) {
+                if (jSkillSeen[exLow]) return
+                var glowEx = jarvisSkillGlowRef.current[exLow]
+                var hitEx = jActiveSkills[exLow] || (glowEx && (jSkillNow - glowEx.at < 12000) ? (glowEx.sid || 'glow') : '')
+                if (!hitEx) return
+                jSkillSeen[exLow] = 1
+                jOrbitSkills.push({ label: String(jExplicitSkills[exLow] || exLow).slice(0, 18), active: true, bound: !!jBoundSkills[exLow], sid: hitEx })
+              })
               // 收集当前运行中工作区名称集合，用于联动点亮球壳上归属该工作区的已注入上下文记忆
               var jActiveWsNames = []
               jOrbitWorkspaces.forEach(function (wIt) {
@@ -24183,9 +25132,11 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                 workspaces: jOrbitWorkspaces,
                 memories: jOrbitMemories.slice(0, 64),
                 tools: jOrbitTools.slice(0, 64),
-                skills: jOrbitSkills.slice(0, 32)
+                skills: jOrbitSkills.slice(0, 48),
+                liveRuns: jLiveRuns.slice(0, 6)
               }
               function intentLabel(act) {
+                if (act === 'new-workspace') return '新建工作区'
                 if (act === 'append') return '追加对话'
                 if (act === 'serial') return '串联后续'
                 if (act === 'parallel') return '并联任务'
@@ -24355,7 +25306,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                                     type: 'button',
                                     className: 'dtb-jarvis-cand',
                                     disabled: ingressBusy,
-                                    onClick: function () { submitIngress(item.projectId, item.taskId, item.intent) }
+                                    onClick: function () { submitIngress(item.projectId, item.taskId, item.intent, item.createWorkspace || null) }
                                   },
                                     h('div', { className: 'dtb-jarvis-cand-top' },
                                       h('span', {}, item.text || item.title || item.projectId),
@@ -24466,6 +25417,68 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                                 checked: jarvisPrefs.syncBackdropPad !== false,
                                 onChange: function (e) { updateJarvisPrefs({ syncBackdropPad: !!e.target.checked }) }
                               }))
+                          : null,
+                        h('div', { className: 'dtb-jarvis-set-sep' }),
+                        h('div', { className: 'dtb-jarvis-set-sec' }, 'TTS 播报（空闲时播报）'),
+                        jarvisTtsNotify._hostOk === false
+                          ? h('div', {
+                              style: {
+                                fontSize: '11px',
+                                lineHeight: 1.45,
+                                padding: '6px 8px',
+                                borderRadius: '7px',
+                                border: '1px solid rgba(251,191,36,.48)',
+                                background: 'rgba(120,53,15,.26)',
+                                color: '#fde68a'
+                              }
+                            }, '尚未安装并启用语音播报插件（dsh-plugin-tts），请先在插件市场安装后再开启语音播报。')
+                          : null,
+                        h('label', { className: 'dtb-jarvis-set-toggle', style: jarvisTtsNotify._hostOk === false ? { opacity: 0.72 } : undefined },
+                          h('span', {}, '启用语音播报'),
+                          h('input', {
+                            type: 'checkbox',
+                            checked: jarvisTtsNotify._hostOk === false ? false : !!jarvisTtsNotify.enabled,
+                            onChange: function (e) { updateJarvisTtsNotify({ enabled: !!e.target.checked }) }
+                          })),
+                        h('div', { style: { opacity: (jarvisTtsNotify._hostOk !== false && jarvisTtsNotify.enabled) ? 1 : 0.45, display: 'flex', flexDirection: 'column', gap: '4px' } },
+                          h('label', { className: 'dtb-jarvis-set-toggle' },
+                            h('span', {}, '任务开始运行时播报'),
+                            h('input', {
+                              type: 'checkbox',
+                              checked: jarvisTtsNotify.taskStart !== false,
+                              onChange: function (e) { updateJarvisTtsNotify({ taskStart: !!e.target.checked }) }
+                            })),
+                          h('label', { className: 'dtb-jarvis-set-toggle' },
+                            h('span', {}, '任务完成/结果时播报'),
+                            h('input', {
+                              type: 'checkbox',
+                              checked: jarvisTtsNotify.taskDone !== false,
+                              onChange: function (e) { updateJarvisTtsNotify({ taskDone: !!e.target.checked }) }
+                            })),
+                          h('label', { className: 'dtb-jarvis-set-toggle' },
+                            h('span', {}, '播报结果摘要'),
+                            h('input', {
+                              type: 'checkbox',
+                              checked: jarvisTtsNotify.taskSummary !== false,
+                              onChange: function (e) { updateJarvisTtsNotify({ taskSummary: !!e.target.checked }) }
+                            })),
+                          h('label', { className: 'dtb-jarvis-set-toggle' },
+                            h('span', {}, '新的落卡确认时播报'),
+                            h('input', {
+                              type: 'checkbox',
+                              checked: jarvisTtsNotify.pendingConfirm !== false,
+                              onChange: function (e) { updateJarvisTtsNotify({ pendingConfirm: !!e.target.checked }) }
+                            })),
+                          h('label', { className: 'dtb-jarvis-set-toggle' },
+                            h('span', {}, '审批请求时播报'),
+                            h('input', {
+                              type: 'checkbox',
+                              checked: jarvisTtsNotify.approval !== false,
+                              onChange: function (e) { updateJarvisTtsNotify({ approval: !!e.target.checked }) }
+                            }))),
+                        jarvisTtsNotify._hostOk !== false
+                          ? h('div', { style: { fontSize: '10px', opacity: 0.68, lineHeight: 1.4 } },
+                              '修改会同步保存至 TTS 插件；若当前页未立即生效，刷新页面即可')
                           : null,
                         h('div', { className: 'dtb-jarvis-set-sep' }),
                         h('div', { className: 'dtb-jarvis-set-actions' },
@@ -24987,9 +26000,9 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                       ),
                       h('div', { className: 'dtb-pending-text' }, row.text),
                       h('div', { className: 'dtb-pending-actions' },
-                        (row.candidates || []).slice(0, 3).map(function (item) {
+                        pickPendingDisplayCandidates(row.candidates).map(function (item, cIdx) {
                           return h('button', {
-                            key: item.projectId,
+                            key: (item.projectId || '') + ':' + (item.taskId || cIdx),
                             className: 'dtb-ingress-pick',
                             disabled: sourcesBusy,
                             title: item.reason ? '模型理由：' + item.reason : '落到这个工作区',
@@ -25000,8 +26013,9 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                         h('button', {
                           className: 'dtb-src-switch on',
                           disabled: sourcesBusy,
-                          onClick: function () { resolvePendingRow(row, 'confirm', '') }
-                        }, '落卡'),
+                          title: '自定义选择/新建工作区与会话并落卡',
+                          onClick: function () { openPendingPicker(row) }
+                        }, pendingPicker && pendingPicker.row && pendingPicker.row.id === row.id ? '收起' : '自定义'),
                         h('button', {
                           className: 'dtb-src-switch',
                           disabled: sourcesBusy,
@@ -25013,7 +26027,8 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                           disabled: sourcesBusy,
                           onClick: function () { resolvePendingRow(row, 'reject', '') }
                         }, '驳回')
-                      )
+                      ),
+                      renderPendingPicker(row)
                     )
                   }))
                 : h('div', { className: 'dtb-src-empty' }, sourcesBusy ? '正在读取待确认项…' : '没有待确认的需求')

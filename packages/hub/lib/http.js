@@ -11,6 +11,7 @@ import { createIngressTrace, getIngressTrace, normalizeTraceId, pushTraceStep } 
 import { inspectLlmInjection, probeAttribution } from './llm-probe.js'
 import * as ledger from './ledger.js'
 import { getSource, listSources, normalizeSourceKey, patchSource } from './sources.js'
+import { hasTaskFiles, placeFilesIntoWorkspace } from './workspace-suggest.js'
 import { listWorkspaceAliases, setWorkspaceAlias } from './workspace-aliases.js'
 import { listSessionClaims, setSessionClaim, reconcileSessionClaims } from './session-claims.js'
 import { scanSkillCandidates } from './skill-catalog.js'
@@ -25,6 +26,7 @@ import {
 
 export const API_PREFIX = '/dsh-super-hub/api/v1'
 const MAX_BODY_BYTES = 512 * 1024
+const MAX_UPLOAD_BODY_BYTES = 32 * 1024 * 1024
 
 function sendJson(res, status, payload) {
   res.writeHead(status, {
@@ -48,13 +50,13 @@ async function ensureWorkspaceRow(manager, workspaceId) {
   return row
 }
 
-function readJson(req) {
+function readJson(req, maxBytes = MAX_BODY_BYTES) {
   return new Promise((resolve, reject) => {
     let size = 0
     const chunks = []
     req.on('data', (chunk) => {
       size += chunk.length
-      if (size > MAX_BODY_BYTES) {
+      if (size > maxBytes) {
         reject(new HubError('BODY_TOO_LARGE', 413, '请求体过大'))
         req.destroy()
         return
@@ -196,7 +198,8 @@ export function createHttpHandler({
   workspaceManager = null,
   experienceManager = null,
   executionMonitor = null,
-  launchTask = null
+  launchTask = null,
+  createWorkspace = null
 }) {
   return async function handler(req, res) {
     try {
@@ -541,9 +544,54 @@ export function createHttpHandler({
       }
 
       if (method === 'POST' && parts[0] === 'ingress' && parts.length === 1) {
-        const body = await readJson(req)
+        const body = await readJson(req, MAX_UPLOAD_BODY_BYTES)
         const traceId = normalizeTraceId(body.requestId || body.traceId || req.headers['x-ingress-trace-id'])
         if (traceId) createIngressTrace(traceId, { textPreview: body.text })
+        /* 带文件任务选择「新建工作区并放入文件」：先建目录登记工作区并写入文件，再走显式落卡。 */
+        let createdWorkspaceInfo = null
+        let placedFilesResult = null
+        if (body.createWorkspace && typeof body.createWorkspace === 'object' && !body.projectId && !body.workspaceId) {
+          const explicitCreate = body.createWorkspace.explicit === true
+          const hasFiles = hasTaskFiles(body.text, body.attachments) || (Array.isArray(body.uploadedFiles) && body.uploadedFiles.length > 0)
+          if (!explicitCreate && !hasFiles) {
+            throw new HubError('FILES_REQUIRED', 400, '只有携带文件的任务才允许通过中枢新建工作区')
+          }
+          if (typeof createWorkspace !== 'function') {
+            throw new HubError('WORKSPACE_CREATE_UNAVAILABLE', 503, '宿主新建工作区能力不可用')
+          }
+          const created = await createWorkspace({
+            path: body.createWorkspace.path,
+            title: body.createWorkspace.title,
+            parentWorkspaceId: body.createWorkspace.parentWorkspaceId || ''
+          })
+          if (!created || !created.ok || !created.path) {
+            throw new HubError('WORKSPACE_CREATE_FAILED', 409, (created && created.error) || '新建工作区失败')
+          }
+          let targetProjectId = created.projectId || ''
+          if (!targetProjectId && created.workspaceId) {
+            const p = registerProject(db, {
+              workspaceId: created.workspaceId,
+              rootPath: created.path,
+              title: created.title,
+              parentWorkspaceId: body.createWorkspace.parentWorkspaceId || null,
+              memoriesRoot,
+              now: now()
+            })
+            targetProjectId = p.projectId
+          }
+          if (!targetProjectId) throw new HubError('WORKSPACE_CREATE_FAILED', 500, '工作区创建成功但未获取到项目身份')
+          placedFilesResult = placeFilesIntoWorkspace(created.path, {
+            text: body.text,
+            attachments: body.attachments,
+            uploadedFiles: body.uploadedFiles
+          })
+          body.projectId = targetProjectId
+          createdWorkspaceInfo = { ...created, projectId: targetProjectId }
+          if (placedFilesResult.placed.length) {
+            const lines = placedFilesResult.placed.map((f) => `- ${f.name}（${f.path}）`).join('\n')
+            body.text = `${String(body.text || '').trim()}\n\n[已放入工作区的文件]\n${lines}`
+          }
+        }
         /* 归口交给模型：给它各工作区最近接过的需求做画像，判得准直接落卡。
          * 追加/串并联已有目标卡时不调模型，项目由目标卡本身限定。
          * 模型不可用时保持原规则归口，不让入口因模型故障而不可用。 */
@@ -563,6 +611,9 @@ export function createHttpHandler({
           let judged
           try {
             judged = await attributeWithModel(db, ctx, body.text, {
+              source: contextSource,
+              sender: body.sender || '',
+              username: body.username || '',
               memoriesRoot,
               recentMessages,
               signal: disconnect.signal,
@@ -687,6 +738,7 @@ export function createHttpHandler({
             sourceLabel: body.sourceLabel,
             sender: body.sender,
             actor: body.actor,
+            attachments: Array.isArray(body.attachments) ? body.attachments : undefined,
             projectId: body.projectId,
             workspaceId: body.workspaceId,
             targetTaskId: body.targetTaskId,
@@ -753,6 +805,8 @@ export function createHttpHandler({
         if (typeof onIngressResult === 'function') {
           try { onIngressResult(result, body) } catch { /* 通知失败不影响入站 */ }
         }
+        if (createdWorkspaceInfo) result.createdWorkspace = createdWorkspaceInfo
+        if (placedFilesResult) result.placedFiles = placedFilesResult
         sendJson(res, result.pending ? 202 : result.created ? 201 : 200, { ok: true, ...result })
         return
       }
@@ -811,22 +865,123 @@ export function createHttpHandler({
       if (method === 'POST' && parts[0] === 'ingress' && parts[1] === 'pending' && parts[3] && parts.length === 4) {
         const id = Number(parts[2])
         if (!Number.isFinite(id)) throw new HubError('VALIDATION', 400, '待确认项 id 必须是数字')
-        const body = await readJson(req)
+        const body = await readJson(req, MAX_UPLOAD_BODY_BYTES)
         const action = parts[3] === 'confirm' ? 'confirm'
           : parts[3] === 'reject' ? 'reject'
             : parts[3] === 'dismiss' ? 'dismiss'
               : ''
         if (!action) throw new HubError('VALIDATION', 400, '只支持 confirm / reject / dismiss')
+        let createdWorkspaceInfo = null
+        let placedFilesResult = null
+        let resolvedProjectId = body.projectId
+        let resolvedTargetTaskId = body.targetTaskId
+        let resolvedIntent = body.intent
+        const targetSessionId = String(body.targetSessionId || '').trim()
+        if (action === 'confirm' && (body.createWorkspace || body.newWorkspace === true)) {
+          const pendingRow = db.prepare('SELECT * FROM ingress_pending WHERE pending_id = ?').get(id)
+          if (!pendingRow) throw new HubError('PENDING_NOT_FOUND', 404, '待确认项不存在', { id })
+          let pCmd = {}
+          let pCands = []
+          try { pCmd = JSON.parse(pendingRow.command_json || '{}') || {} } catch { pCmd = {} }
+          try { pCands = JSON.parse(pendingRow.candidates || '[]') || [] } catch { pCands = [] }
+          const suggested = pCands.find((c) => c && c.kind === 'new-workspace') || null
+          const reqWs = body.createWorkspace && typeof body.createWorkspace === 'object' ? body.createWorkspace : {}
+          const targetPath = String(reqWs.path || (suggested && suggested.path) || '').trim()
+          const targetTitle = String(reqWs.title || (suggested && suggested.title) || '').trim()
+          const targetParent = String(reqWs.parentWorkspaceId || (suggested && suggested.parentWorkspaceId) || '').trim()
+          const explicitCreate = reqWs.explicit === true
+          const hasFiles = hasTaskFiles(pendingRow.text, pCmd.attachments) || (Array.isArray(body.uploadedFiles) && body.uploadedFiles.length > 0)
+          if (!explicitCreate && !hasFiles) {
+            throw new HubError('FILES_REQUIRED', 400, '只有携带文件的任务才允许通过中枢新建工作区')
+          }
+          if (!targetPath) {
+            throw new HubError('VALIDATION', 400, '缺少新建工作区目录路径')
+          }
+          if (typeof createWorkspace !== 'function') {
+            throw new HubError('WORKSPACE_CREATE_UNAVAILABLE', 503, '宿主新建工作区能力不可用')
+          }
+          const created = await createWorkspace({
+            path: targetPath,
+            title: targetTitle,
+            parentWorkspaceId: targetParent
+          })
+          if (!created || !created.ok || !created.path) {
+            throw new HubError('WORKSPACE_CREATE_FAILED', 409, (created && created.error) || '新建工作区失败')
+          }
+          let pid = created.projectId || ''
+          if (!pid && created.workspaceId) {
+            const p = registerProject(db, {
+              workspaceId: created.workspaceId,
+              rootPath: created.path,
+              title: created.title,
+              parentWorkspaceId: targetParent || null,
+              memoriesRoot,
+              now: now()
+            })
+            pid = p.projectId
+          }
+          if (!pid) throw new HubError('WORKSPACE_CREATE_FAILED', 500, '工作区创建成功但未获取到项目身份')
+          placedFilesResult = placeFilesIntoWorkspace(created.path, {
+            text: pendingRow.text,
+            attachments: pCmd.attachments,
+            uploadedFiles: body.uploadedFiles
+          })
+          if (placedFilesResult.placed.length) {
+            const lines = placedFilesResult.placed.map((f) => `- ${f.name}（${f.path}）`).join('\n')
+            const updatedText = `${String(pendingRow.text || '').trim()}\n\n[已放入工作区的文件]\n${lines}`
+            db.prepare('UPDATE ingress_pending SET text = ? WHERE pending_id = ?').run(updatedText, id)
+          }
+          resolvedProjectId = pid
+          createdWorkspaceInfo = { ...created, projectId: pid }
+        }
+        /* 若自定义选择器指定了已有会话 targetSessionId，优先复用该会话已绑定的活跃卡做 append；
+         * 若该会话尚无中枢卡，则在确认建卡后直绑该会话并投递消息，不另开空白会话。 */
+        let directDeliverSession = ''
+        if (action === 'confirm' && targetSessionId && !resolvedTargetTaskId && !createdWorkspaceInfo) {
+          const existingTask = db.prepare(
+            `SELECT t.task_id, t.project_id
+               FROM tasks t
+              WHERE t.state <> 'done' AND COALESCE(t.deleted_at, 0) = 0
+                AND (t.assignment_session_id = ? OR EXISTS (
+                  SELECT 1 FROM assignments a WHERE a.task_id = t.task_id AND a.session_id = ?
+                ))
+              ORDER BY t.updated_at DESC
+              LIMIT 1`
+          ).get(targetSessionId, targetSessionId)
+          if (existingTask && (!resolvedProjectId || existingTask.project_id === resolvedProjectId)) {
+            resolvedTargetTaskId = existingTask.task_id
+            resolvedProjectId = existingTask.project_id
+            resolvedIntent = resolvedIntent || 'append'
+          } else {
+            directDeliverSession = targetSessionId
+          }
+        }
         const result = resolvePending(db, {
           id,
           action,
-          projectId: body.projectId,
-          targetTaskId: body.targetTaskId,
-          intent: body.intent,
+          projectId: resolvedProjectId,
+          targetTaskId: resolvedTargetTaskId,
+          intent: resolvedIntent,
           note: body.note,
           now: now()
         })
-        if (result.task && result.decision && result.decision.action === 'append') {
+        if (createdWorkspaceInfo) result.createdWorkspace = createdWorkspaceInfo
+        if (placedFilesResult) result.placedFiles = placedFilesResult
+        if (result.task && directDeliverSession) {
+          /* 将新落卡直接绑定到用户选中的已有会话，并立刻投递正文进入该会话。 */
+          db.prepare('UPDATE tasks SET assignment_session_id = ?, updated_at = ? WHERE task_id = ?')
+            .run(directDeliverSession, now(), result.task.id)
+          result.task.assignmentSessionId = directDeliverSession
+          try {
+            result.delivery = await deliverRequirement(db, ctx, {
+              taskId: result.task.id,
+              text: result.pending && result.pending.text,
+              now: now()
+            })
+          } catch (error) {
+            result.delivery = { delivered: false, sessionId: directDeliverSession, reason: String((error && error.message) || error) }
+          }
+        } else if (result.task && result.decision && result.decision.action === 'append') {
           try {
             result.delivery = await deliverRequirement(db, ctx, {
               taskId: result.task.id,
@@ -838,11 +993,8 @@ export function createHttpHandler({
           }
         }
         /* 新建卡的情况要立刻启动，和微信回编号确认保持一致。
-         * 2026-12-01 实测：以前这里只建卡、不启动，于是看板/手机上点「确认」之后
-         * 卡停在待执行里等人再点一次运行；而微信那条链（applyPendingInstruction）
-         * 是建完就 launchTask 的。同一条「落卡确认」两条入口行为不一致。
-         * 没绑会话的新卡必须走 launchTask（它要 claim + 建会话）。 */
-        const createdNew = result.task && (!result.decision || result.decision.action !== 'append')
+         * 若已直投到用户指定的已有会话（directDeliverSession），不再额外 launchTask 建重复会话。 */
+        const createdNew = result.task && !directDeliverSession && (!result.decision || result.decision.action !== 'append')
         if (createdNew && body.deferLaunch === true) {
           result.launch = { ok: false, deferred: true }
         } else if (createdNew && launchTask && result.task.id) {

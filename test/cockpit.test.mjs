@@ -125,18 +125,22 @@ test('cockpit-http：GET/POST /dsh-agent-cockpit/api/v1/config', async () => {
     const g1 = mockReqRes('GET', COCKPIT_API_PREFIX + '/config')
     assert.equal(await handler(g1.req, g1.res), true)
     assert.equal(g1.getStatus(), 200)
-    /* 全新安装：第一次 GET config 自动建示例中枢（rootDir）+ 示例工作区 + README + 演示任务卡 */
+    /* 全新安装：第一次 GET config 自动建示例中枢（rootDir）+ 示例母工作区 + 示例工作区 + README + 演示任务卡 */
     const sampleRoot = path.join(tmp, 'agent-cockpit', '示例中枢')
-    const sampleWs = path.join(sampleRoot, '示例工作区')
-    assert.equal(g1.getJson().needsOnboarding, false)
+    const sampleParent = path.join(sampleRoot, '示例母工作区')
+    const sampleWs = path.join(sampleParent, '示例工作区')
+    assert.equal(g1.getJson().needsOnboarding, true, '首次安装应触发欢迎引导')
     assert.equal(g1.getJson().rootDir, path.resolve(sampleRoot))
+    assert.equal(g1.getJson().sample.parentWorkspaceDir, sampleParent)
     assert.equal(g1.getJson().sample.workspaceDir, sampleWs)
+    assert.ok(fs.existsSync(path.join(sampleParent, 'README.md')), '示例母工作区要有 README.md')
     assert.ok(fs.existsSync(path.join(sampleWs, 'README.md')), '示例工作区要有 README.md')
     assert.ok(fs.existsSync(path.join(sampleWs, '示例任务卡.md')), '示例工作区要有一张演示任务卡')
     assert.equal(JSON.parse(fs.readFileSync(cockpitConfigPath(tmp), 'utf8')).rootDir, path.resolve(sampleRoot))
 
     const g2 = mockReqRes('GET', COCKPIT_API_PREFIX + '/config')
     await handler(g2.req, g2.res)
+    assert.equal(g2.getJson().needsOnboarding, false, '第二次读取不再触发欢迎引导')
     assert.equal(g2.getJson().rootDir, path.resolve(sampleRoot), '示例中枢已存在时不会重写 rootDir')
     assert.equal(g2.getJson().sample, undefined, '不会重复生成示例')
 
@@ -170,19 +174,24 @@ test('首次 GET config 会把示例工作区交给宿主工作区注册回调�
   }
   try {
     const calls = []
+    let seq = 0
     const handler = createCockpitHttpHandler({
       dshHome: tmp,
       registerSampleWorkspace: async (workspaceDir, title) => {
         calls.push([workspaceDir, title])
-        return { workspaceId: 'ws-sample-1' }
+        seq += 1
+        return { workspaceId: 'ws-sample-' + seq }
       },
     })
     const g1 = mockReqRes('GET', COCKPIT_API_PREFIX + '/config')
     await handler(g1.req, g1.res)
-    assert.equal(calls.length, 1, '示例工作区应调用一次宿主工作区注册')
-    assert.equal(calls[0][1], '示例工作区')
-    assert.ok(calls[0][0].endsWith(path.join('示例中枢', '示例工作区')))
-    assert.equal(g1.getJson().sample.workspaceId, 'ws-sample-1')
+    assert.equal(calls.length, 2, '应依次登记示例母工作区与示例工作区')
+    assert.equal(calls[0][1], '示例母工作区')
+    assert.ok(calls[0][0].endsWith(path.join('示例中枢', '示例母工作区')))
+    assert.equal(calls[1][1], '示例工作区')
+    assert.ok(calls[1][0].endsWith(path.join('示例中枢', '示例母工作区', '示例工作区')))
+    assert.equal(g1.getJson().sample.parentWorkspaceId, 'ws-sample-1')
+    assert.equal(g1.getJson().sample.workspaceId, 'ws-sample-2')
 
     /* 注册抛出也不影响配置接口正常返回 */
     const tmp2 = makeTempDir()

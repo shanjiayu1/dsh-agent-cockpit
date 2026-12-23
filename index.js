@@ -12,6 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { createCockpitHttpHandler, COCKPIT_API_PREFIX, collectHostTools } from './lib/cockpit-http.js'
+import { readCockpitConfig } from './lib/config.js'
 import { apply as applyHub, inject as hubInject } from './packages/hub/index.js'
 import { apply as applyBoard } from './packages/board/index.js'
 import { apply as applyMemory, inject as memoryInject } from './packages/memory/index.js'
@@ -65,8 +66,13 @@ export function apply(ctx, rawConfig = {}) {
 
   // 2. 四子模块按原契约挂载（单模块失败只记录警告，不拖垮其它模块）
   const cfg = rawConfig && typeof rawConfig === 'object' ? rawConfig : {}
+  const cockpitCfg = readCockpitConfig(dshHome)
+  const hubCfg = Object.assign({}, cfg.hub || cfg)
+  if (!hubCfg.memoryLinkVault && cockpitCfg.memoryLinkVault) {
+    hubCfg.memoryLinkVault = cockpitCfg.memoryLinkVault
+  }
   const modules = [
-    ['hub', () => applyHub(ctx, cfg.hub || cfg)],
+    ['hub', () => applyHub(ctx, hubCfg)],
     ['board', () => applyBoard(ctx, cfg.board || {})],
     ['memory', () => applyMemory(ctx, cfg.memory || {})],
     ['skills', () => applySkills(ctx, cfg.skills || {})],

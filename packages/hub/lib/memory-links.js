@@ -339,6 +339,9 @@ export function syncMemoryLinks(input) {
   }
 
   result.skippedNodes = skippedNodes
+  result.errorCount = details.filter((d) => d && d.action === 'error').length
+  result.occupiedCount = details.filter((d) => d && d.action === 'skip-occupied').length
+  result.partial = result.errorCount > 0 || result.occupiedCount > 0
   if (result.created || result.removed || result.relinked) {
     logger.info?.(`[memory-links] 层级镜像同步完成：新建 ${result.created}、重建 ${result.relinked}、删除 ${result.removed}、保持 ${result.kept}`)
   }
@@ -384,8 +387,11 @@ export class MemoryLinkMirror {
         logger: this.logger,
       })
       if (result.ok) {
-        this.lastFingerprint = fingerprint
         this.lastRunAt = now
+        // 仅在全部成功且无占用冲突时缓存指纹；部分失败时保留旧指纹以便下次 publish 自动重试。
+        if (!result.partial) {
+          this.lastFingerprint = fingerprint
+        }
       }
       return result
     } catch (error) {

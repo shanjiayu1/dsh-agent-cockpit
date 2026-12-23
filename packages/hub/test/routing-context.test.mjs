@@ -6,7 +6,7 @@ import path from 'node:path'
 import { openHubDb } from '../lib/db.js'
 import { registerProject } from '../lib/identity.js'
 import { createTask, appendRequirement, enqueueTask, claimTask } from '../lib/ledger.js'
-import { buildWorkspaceProfiles, validateModelAttribution, attributeWithModel } from '../lib/attribution.js'
+import { buildWorkspaceProfiles, compactPayloadForLlm, validateModelAttribution, attributeWithModel } from '../lib/attribution.js'
 import { recordAttribution, recentPlacements, rejectedPlacements } from '../lib/attribution-history.js'
 import { ingestRequirement, recordPending, resolvePending } from '../lib/ingress.js'
 import { searchRoutingSessions } from '../lib/routing-context.js'
@@ -198,4 +198,66 @@ test('用户拖动的会话同步非执行卡片归属，运行中任务延后�
   assert.equal(example.previousProjectId, a.projectId)
   assert.equal(example.workspace, b.title)
   assert.equal(reconcileSessionClaims(db, { now: 500 }).moved.length, 0)
+})
+
+test('长攒批消息末尾实体不被前段寒暄截断；§ 分隔的 MEMORY.md 与发件人线索可把 0 卡工作区召回至首位并保留 progress', t => {
+  const db = openHubDb()
+  t.after(() => db.close())
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-routing-coalesce-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  /* 先造 22 个带泛化词的干扰工作区和活跃卡，模拟 60+ 工作区挤出效应 */
+  for (let i = 0; i < 22; i++) {
+    const p = registerProject(db, { workspaceId: `w-noise-${i}`, rootPath: `C:\\fake\\noise-${i}`, title: `干扰插件${i}`, now: 100 + i })
+    const dir = path.join(root, 'projects', `0000000000${String(i).padStart(2, '0')}`)
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, 'KEY.md'), `记录确认中文英文日期时间变量处理规范 ${'普通日志'.repeat(30)}`, 'utf8')
+    db.prepare(`INSERT INTO workspace_nodes(workspace_id,project_id,native_id,title,path,memory_dir_name) VALUES(?,?,?,?,?,?)`)
+      .run(`w-noise-${i}`, p.projectId, `w-noise-${i}`, p.title, p.rootPath, `0000000000${String(i).padStart(2, '0')}`)
+    createTask(db, { projectId: p.projectId, title: `确认数据文件与中文名称处理${i}`, requirement: '需要确认数据收集和英文中文时间字段', now: 200 + i })
+  }
+  /* 目标工作区排在最后且 0 活跃卡、无 KEY.md，仅有 § 分隔的多段 MEMORY.md（关键实体在后段） */
+  const target = registerProject(db, { workspaceId: 'w-xuanwu', rootPath: 'C:\\fake\\宣武医院临床试验', title: '宣武医院临床试验', now: 500 })
+  const tDir = path.join(root, 'projects', 'e1a06429cd11')
+  fs.mkdirSync(tDir, { recursive: true })
+  fs.writeFileSync(path.join(tDir, 'MEMORY.md'), [
+    '[2026-12-20] 早期泛化记录：' + '背景说明'.repeat(120),
+    '§',
+    '[2026-12-22] 客户曹小东需求：第1次期中分析 shell 文件，布比卡因脂质体组与盐酸罗哌卡因组，依据 tracker-第1次期中分析.xlsx'
+  ].join('\n'), 'utf8')
+  db.prepare(`INSERT INTO workspace_nodes(workspace_id,project_id,native_id,title,path,memory_dir_name) VALUES(?,?,?,?,?,?)`)
+    .run('w-xuanwu', target.projectId, 'w-xuanwu', target.title, target.rootPath, 'e1a06429cd11')
+
+  const coalescedText = [
+    '嗯嗯 极氪基因那个项目暂时不需要了',
+    '这个要确认一下，数据集当中是收集的ID还是具体名称',
+    '不用英文，用中文"未查"就行；类似这样的日期时间收集可以写一个LBDTC放到中间；3个相同的SUPP变量应该是错误的',
+    '我发给崔浩然了 他先看一下，等会你找他问一下修改意见',
+    '嗯嗯',
+    'okok',
+    '[文件] tracker-第1次期中分析.xlsx',
+    '[文件] 试验方案-布比卡因脂质体用于成人多节段后路胸腰椎手术后疼痛RCT研究.docx',
+    '这是恒瑞那个项目，生成一份shell文件，组别：布比卡因脂质体组、盐酸罗哌卡因组'
+  ].join('\n')
+
+  const profiles = buildWorkspaceProfiles(db, { text: coalescedText, source: 'wecom', sender: '曹小东', memoriesRoot: root })
+  assert.equal(profiles.workspaces[0].projectId, target.projectId)
+  assert.match(profiles.workspaces[0].progress, /布比卡因脂质体/)
+  const payload = compactPayloadForLlm(profiles, coalescedText, { source: 'wecom', sender: '曹小东' })
+  assert.equal(payload.source, 'wecom')
+  assert.equal(payload.sender, '曹小东')
+  assert.equal(payload.workspaces[0].projectId, target.projectId)
+  assert.match(payload.workspaces[0].progress || '', /布比卡因脂质体/)
+})
+
+test('boundSources 命中发件人时，即使消息极短也召回至首位并写入载荷', t => {
+  const db = openHubDb()
+  t.after(() => db.close())
+  for (let i = 0; i < 20; i++) {
+    registerProject(db, { workspaceId: `w-pad-${i}`, rootPath: `C:\\fake\\pad-${i}`, title: `普通工作区${i}`, now: 100 + i })
+  }
+  const target = registerProject(db, { workspaceId: 'w-med', rootPath: 'C:\\fake\\261221药流胚物残留预测模型', title: '261221药流胚物残留预测模型', now: 400 })
+  db.prepare("INSERT INTO meta(key, value) VALUES('workspace_sources', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .run(JSON.stringify({ 'w-med': [{ source: 'wechat', username: 'wxid_1', name: '数据分析 客户', kind: 'contact' }] }))
+  const profiles = buildWorkspaceProfiles(db, { text: '老师结果发我一下', source: 'wechat', sender: '数据分析 客户' })
+  assert.equal(profiles.workspaces[0].projectId, target.projectId)
 })

@@ -184,6 +184,12 @@ function projectPending(row) {
   } catch {
     candidates = []
   }
+  let command = {}
+  try {
+    command = JSON.parse(row.command_json || '{}') || {}
+  } catch {
+    command = {}
+  }
   return {
     id: row.pending_id,
     source: row.source,
@@ -194,6 +200,7 @@ function projectPending(row) {
     status: row.status,
     taskId: row.task_id,
     note: row.note,
+    attachments: Array.isArray(command.attachments) ? command.attachments : [],
     candidates: Array.isArray(candidates) ? candidates : [],
     createdAt: row.created_at,
     resolvedAt: row.resolved_at
@@ -594,10 +601,11 @@ export function resolvePending(db, input = {}) {
  * 自动接受阈值 0.8；只有一个 active 项目时允许 0.6 自动；其余抛
  * WORKSPACE_AMBIGUOUS，携带候选让用户确认，绝不猜。
  */
-export function resolveProjectForText(db, textValue) {
+export function resolveProjectForText(db, textValue, options = {}) {
   const text = String(textValue || '').toLowerCase()
   /* 去掉空格、连字符、下划线再比，避免 "dsh wechat" 认不出 "dsh-wechat"。 */
   const squash = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9一-龥]/g, '')
+  const stripDatePrefix = (value) => String(value || '').replace(/^\d{4,}[_\-\s]*/, '').trim()
   const active = listProjects(db).filter((project) => project.state === 'active')
   if (active.length === 0) {
     throw new HubError('NO_PROJECTS', 409, '还没有注册任何项目身份', {
@@ -606,7 +614,19 @@ export function resolveProjectForText(db, textValue) {
     })
   }
 
+  let wsSources = {}
+  const senderLower = String(options.sender || '').trim().toLowerCase()
+  const sourceLower = String(options.source || '').trim().toLowerCase()
+  if (senderLower) {
+    try {
+      const row = db.prepare("SELECT value FROM meta WHERE key = 'workspace_sources'").get()
+      const parsed = row && row.value ? JSON.parse(row.value) : null
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) wsSources = parsed
+    } catch { /* 忽略格式异常 */ }
+  }
+
   const aliases = db.prepare('SELECT alias, project_id FROM project_aliases').all()
+  const squashedText = squash(text)
   const scored = active
     .map((project) => {
       const reasons = []
@@ -622,17 +642,34 @@ export function resolveProjectForText(db, textValue) {
         score = Math.max(score, 0.8)
         reasons.push(`basename:${base}`)
       }
-      if (base && squash(text).includes(squash(base))) {
+      if (base && squashedText.includes(squash(base))) {
         score = Math.max(score, 0.8)
         reasons.push(`basename-normalized:${base}`)
+      }
+      const baseNoDate = stripDatePrefix(base)
+      if (baseNoDate && baseNoDate !== base && baseNoDate.length >= 3 && squashedText.includes(squash(baseNoDate))) {
+        score = Math.max(score, 0.78)
+        reasons.push(`basename-short:${baseNoDate}`)
       }
       if (project.title && text.includes(project.title.toLowerCase())) {
         score = Math.max(score, 0.8)
         reasons.push(`title:${project.title}`)
       }
-      if (project.title && squash(text).includes(squash(project.title))) {
+      if (project.title && squashedText.includes(squash(project.title))) {
         score = Math.max(score, 0.8)
         reasons.push(`title-normalized:${project.title}`)
+      }
+      const titleNoDate = stripDatePrefix(project.title)
+      if (titleNoDate && titleNoDate !== project.title && titleNoDate.length >= 3 && squashedText.includes(squash(titleNoDate))) {
+        score = Math.max(score, 0.78)
+        reasons.push(`title-short:${titleNoDate}`)
+      }
+      if (senderLower && Array.isArray(wsSources[project.workspaceId])) {
+        const hitSrc = wsSources[project.workspaceId].some((e) => e && (!sourceLower || !e.source || String(e.source).toLowerCase() === sourceLower) && String(e.name || '').toLowerCase() === senderLower)
+        if (hitSrc) {
+          score = Math.max(score, 0.72)
+          reasons.push(`bound-source:${options.sender}`)
+        }
       }
       return { project, score, reasons }
     })
@@ -825,7 +862,7 @@ export function ingestRequirement(db, input) {
     }
   } else {
     try {
-      resolution = resolveProjectForText(db, text)
+      resolution = resolveProjectForText(db, text, { source: channelKey, sender: input.sender })
     } catch (error) {
       if (!(error instanceof HubError)) throw error
       ambiguity = error
@@ -892,11 +929,22 @@ export function ingestRequirement(db, input) {
         })
       }
     } catch { /* 检索失败保留原候选 */ }
-    /* 追加「新建工作区」选项：位置由最佳候选的上一级决定。 */
+    /* 仅在任务携带文件时才追加「新建工作区并放入文件」选项。 */
     try {
-      const suggestion = suggestNewWorkspace(db, text, candidates)
+      const suggestion = suggestNewWorkspace(db, text, candidates, { attachments: input.attachments })
       if (suggestion) candidates.push(suggestion)
     } catch { /* 建议失败不影响原候选 */ }
+    const storedAttachments = Array.isArray(input.attachments)
+      ? input.attachments
+          .filter((a) => a && typeof a === 'object' && (a.name || a.path))
+          .slice(0, 12)
+          .map((a) => ({
+            name: String(a.name || '').slice(0, 120),
+            path: String(a.path || '').slice(0, 400),
+            size: Number(a.size) || 0,
+            kind: String(a.kind || 'file').slice(0, 24)
+          }))
+      : []
     const pending = recordPending(db, {
       source: channelKey,
       externalId,
@@ -905,7 +953,8 @@ export function ingestRequirement(db, input) {
         projectId: input.projectId, workspaceId: input.workspaceId,
         targetTaskId: input.targetTaskId, intent: input.intent,
         title: input.title, enqueue: input.enqueue, actor: input.actor,
-        idempotencyKey: input.idempotencyKey
+        idempotencyKey: input.idempotencyKey,
+        attachments: storedAttachments
       },
       text,
       sender: input.sender,
@@ -934,6 +983,7 @@ export function ingestRequirement(db, input) {
       /* 保留 409 契约，看板仍可在输入框下方就地给出候选；同时已经在队列里留了一份。 */
       throw new HubError(ambiguity.code, 409, ambiguity.message, {
         ...ambiguity.details,
+        candidates: pending.candidates,
         pendingId: pending.id
       })
     }

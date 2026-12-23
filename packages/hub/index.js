@@ -20,6 +20,7 @@ import { getSource } from './lib/sources.js'
 import { isSessionArchived } from './lib/archived-sessions.js'
 import { aliasKey } from './lib/workspace-aliases.js'
 import { launchTask } from './lib/launcher.js'
+import { emitTaskEvent } from './lib/task-events.js'
 import * as ledger from './lib/ledger.js'
 import { ExecutionMonitor } from './lib/execution-leases.js'
 import { WorkspaceManager } from './lib/workspaces.js'
@@ -128,7 +129,13 @@ export function apply(ctx, rawConfig = {}) {
           try {
             const recent = db.prepare("SELECT text FROM ingress_pending WHERE source = ? AND sender = ? ORDER BY created_at DESC LIMIT 6")
               .all(sourceKey, input.sender || '').reverse().map((row) => row.text)
-            const judged = await attributeWithModel(db, ctx, input.text, { recentMessages: recent, memoriesRoot })
+            const judged = await attributeWithModel(db, ctx, input.text, {
+              source: sourceKey,
+              sender: input.sender || '',
+              username: input.username || '',
+              recentMessages: recent,
+              memoriesRoot
+            })
             if (judged.ok) attribution = judged.attribution
             /* 记下这次判定实际用的线路，来源页才能看出「我改的模型生效了没」。 */
             if (judged.route) attributionRoute = judged.route
@@ -158,6 +165,7 @@ export function apply(ctx, rawConfig = {}) {
           source: sourceKey,
           channel: sourceKey,
           sender: input.sender || '',
+          attachments: Array.isArray(input.attachments) ? input.attachments : undefined,
           sourceRef: input.sourceRef || input.externalId,
           actor: 'wechat',
           attribution,
@@ -219,6 +227,63 @@ export function apply(ctx, rawConfig = {}) {
     const map = readWorkspaceSources()
     const list = map[node.workspace_id]
     return Array.isArray(list) ? list : []
+  }
+
+  async function createWorkspaceAtPath(args = {}) {
+    const raw = String((args && args.path) || '').trim()
+    if (!raw || !path.isAbsolute(raw)) return { ok: false, error: '需要绝对路径' }
+    const allowlist = resolveWorkspaceCreateAllowlist(dshHome)
+    const normalize = (value) => path.resolve(value).split(String.fromCharCode(92)).join('/').toLowerCase()
+    const target = normalize(raw)
+    const inside = allowlist.roots.some((root) => isInsideDir(root, raw))
+    if (!inside) {
+      return {
+        ok: false,
+        error: allowlist.source === 'config'
+          ? `只允许在中枢根工作目录（${allowlist.rootDir}）下创建工作区`
+          : `尚未设置中枢根工作目录，当前只允许在用户主目录（${allowlist.roots[0]}）下创建工作区`,
+      }
+    }
+    try {
+      if (!fs.existsSync(raw)) {
+        if (args && args.createIfMissing === true) fs.mkdirSync(raw, { recursive: true })
+        else return { ok: false, error: '目录不存在；需要创建时传 createIfMissing=true' }
+      }
+      if (!fs.statSync(raw).isDirectory()) return { ok: false, error: '目标不是文件夹' }
+      /* 同一路径已经登记过就直接返回，避免重复身份。 */
+      const existing = workspaceManager.rows().find((row) => normalize(row.path || '') === target)
+      if (existing) {
+        return {
+          ok: true,
+          workspaceId: existing.workspace_id,
+          projectId: existing.project_id || '',
+          title: existing.title,
+          path: existing.path,
+          existing: true
+        }
+      }
+      if (!registry || typeof registry.create !== 'function') return { ok: false, error: '宿主工作区服务不可用' }
+      const title = String((args && args.title) || '').trim() || path.basename(raw)
+      const native = await registry.create(raw, title)
+      await workspaceManager.sync()
+      const node = workspaceManager.rows().find((row) =>
+        row.native_id === native.id || (Array.isArray(JSON.parse(row.native_ids || '[]')) && JSON.parse(row.native_ids || '[]').includes(native.id))
+      )
+      if (!node) return { ok: false, error: '工作区已创建但中枢未登记成功，请重试' }
+      const parentId = String((args && args.parentWorkspaceId) || '').trim()
+      if (parentId && workspaceManager.row(parentId)) {
+        try { await workspaceManager.setParent(node.workspace_id, parentId, node.revision, { moveOnDisk: false }) } catch { /* 父级失败不影响创建 */ }
+      }
+      return {
+        ok: true,
+        workspaceId: node.workspace_id,
+        projectId: node.project_id || '',
+        title: node.title || title,
+        path: node.path || raw
+      }
+    } catch (error) {
+      return { ok: false, error: String((error && error.message) || error) }
+    }
   }
 
   if (ctx.tools && typeof ctx.tools.register === 'function') {
@@ -315,46 +380,8 @@ export function apply(ctx, rawConfig = {}) {
         schema: { type: 'object', additionalProperties: true, properties: { ok: { type: 'boolean' }, error: { type: 'string' }, workspaceId: { type: 'string' }, title: { type: 'string' }, path: { type: 'string' } } },
         render: (_args, value) => [{ type: 'text', text: JSON.stringify(value ?? {}, null, 2) }]
       },
-      async execute(args, exec) {
-        const raw = String((args && args.path) || '').trim()
-        if (!raw || !path.isAbsolute(raw)) return { ok: false, error: '需要绝对路径' }
-        const allowlist = resolveWorkspaceCreateAllowlist(dshHome)
-        const normalize = (value) => path.resolve(value).split(String.fromCharCode(92)).join('/').toLowerCase()
-        const target = normalize(raw)
-        const inside = allowlist.roots.some((root) => isInsideDir(root, raw))
-        if (!inside) {
-          return {
-            ok: false,
-            error: allowlist.source === 'config'
-              ? `只允许在中枢根工作目录（${allowlist.rootDir}）下创建工作区`
-              : `尚未设置中枢根工作目录，当前只允许在用户主目录（${allowlist.roots[0]}）下创建工作区`,
-          }
-        }
-        try {
-          if (!fs.existsSync(raw)) {
-            if (args && args.createIfMissing === true) fs.mkdirSync(raw, { recursive: true })
-            else return { ok: false, error: '目录不存在；需要创建时传 createIfMissing=true' }
-          }
-          if (!fs.statSync(raw).isDirectory()) return { ok: false, error: '目标不是文件夹' }
-          /* 同一路径已经登记过就直接返回，避免重复身份。 */
-          const existing = workspaceManager.rows().find((row) => normalize(row.path || '') === target)
-          if (existing) return { ok: true, workspaceId: existing.workspace_id, title: existing.title, path: existing.path, existing: true }
-          if (!registry || typeof registry.create !== 'function') return { ok: false, error: '宿主工作区服务不可用' }
-          const title = String((args && args.title) || '').trim() || path.basename(raw)
-          const native = await registry.create(raw, title)
-          await workspaceManager.sync()
-          const node = workspaceManager.rows().find((row) =>
-            row.native_id === native.id || (Array.isArray(JSON.parse(row.native_ids || '[]')) && JSON.parse(row.native_ids || '[]').includes(native.id))
-          )
-          if (!node) return { ok: false, error: '工作区已创建但中枢未登记成功，请重试' }
-          const parentId = String((args && args.parentWorkspaceId) || '').trim()
-          if (parentId && workspaceManager.row(parentId)) {
-            try { await workspaceManager.setParent(node.workspace_id, parentId, node.revision, { moveOnDisk: false }) } catch { /* 父级失败不影响创建 */ }
-          }
-          return { ok: true, workspaceId: node.workspace_id, title: node.title || title, path: node.path || raw }
-        } catch (error) {
-          return { ok: false, error: String((error && error.message) || error) }
-        }
+      async execute(args) {
+        return createWorkspaceAtPath(args)
       }
     }), 'dsh-super-hub: hub_create_workspace')
 
@@ -932,7 +959,21 @@ export function apply(ctx, rawConfig = {}) {
 
     /* 新到的先报数量；一次只展开一个。 */
     const fresh = rows.filter((row) => Number(row.pending_id) > last)
-    if (fresh.length) writePendingWatermark(fresh.reduce((n, row) => Math.max(n, Number(row.pending_id)), last))
+    if (fresh.length) {
+      writePendingWatermark(fresh.reduce((n, row) => Math.max(n, Number(row.pending_id)), last))
+      // 跨插件语音播报：新进“落卡确认”的外部需求逐条通知 TTS 插件。
+      for (const row of fresh) {
+        try {
+          emitTaskEvent({
+            kind: 'pending-confirm',
+            pendingId: Number(row.pending_id),
+            text: String(row.text || '').slice(0, 300),
+            source: String(row.source || ''),
+            at: Date.now()
+          })
+        } catch { /* 播报失败不影响落卡确认 */ }
+      }
+    }
 
     const activeId = readActivePrompt()
     const active = rows.find((row) => Number(row.pending_id) === activeId)
@@ -1137,7 +1178,54 @@ export function apply(ctx, rawConfig = {}) {
    * 保留 no-op 供调用点使用；如将来恢复，在此接入新的通知通道。 */
   function sendImNotificationDetailed() { return Promise.resolve({ ok: false, reason: 'disabled' }) }
   function sendImNotification() {}
+  /**
+   * 跨插件语音播报：任务真正开始运行（launch-report started）或提交结果
+   * （complete 报告）时发事件给 dsh-plugin-tts。只发轻量数据，不阻塞命令。
+   */
+  function latestRequirementOfTask(taskId) {
+    try {
+      const items = ledger.listRequirements(db, taskId) || []
+      for (let i = items.length - 1; i >= 0; i--) {
+        const text = String((items[i] && items[i].text) || '').trim()
+        if (text) return text.slice(0, 500)
+      }
+    } catch { /* 取不到就为空，由 TTS 端回退到标题 */ }
+    return ''
+  }
+
+  function publishTaskBroadcast(command, result) {
+    try {
+      const task = result && result.task
+      if (!task || !task.id) return
+      if ((command === 'launch-report' && result.status === 'started') ||
+          (command === 'bind-session' && result.claimed === true)) {
+        emitTaskEvent({
+          kind: 'task-start',
+          taskId: task.id,
+          title: String(task.title || ''),
+          requirement: latestRequirementOfTask(task.id),
+          assignmentId: String((result.assignment && result.assignment.id) || ''),
+          at: Date.now()
+        })
+      } else if (command === 'complete' && result.report) {
+        emitTaskEvent({
+          kind: 'task-report',
+          taskId: task.id,
+          title: String(task.title || ''),
+          requirement: latestRequirementOfTask(task.id),
+          report: String(result.report.state || ''),
+          summary: String(result.report.summary || '').slice(0, 1000),
+          reasonText: String(result.report.reasonText || '').slice(0, 600),
+          reportId: String(result.report.id || ''),
+          assignmentId: String((result.assignment && result.assignment.id) || ''),
+          at: Date.now()
+        })
+      }
+    } catch { /* 通知失败不影响任务命令 */ }
+  }
+
   function notifyTaskCommand(taskId, command, result, body) {
+    publishTaskBroadcast(command, result)
     if (command !== 'complete') return
     const task = result && result.task
     const report = result && result.report
@@ -1273,7 +1361,9 @@ export function apply(ctx, rawConfig = {}) {
 
   const handler = createHttpHandler({ db, ctx, logger, memoriesRoot, source, workspaceManager, experienceManager, executionMonitor, onIngressResult: notifyIngressResult, onTaskCommand: notifyTaskCommand, notifyTest: (text) => sendImNotificationDetailed(text),
     /* 落卡确认后要立刻跑：HTTP 入口自己没有 launchTask，这里注入宿主版的。 */
-    launchTask: (options) => launchTask({ db, ctx, ledger, logger, workspaces: workspaceManager, ...options }) })
+    launchTask: (options) => launchTask({ db, ctx, ledger, logger, workspaces: workspaceManager, ...options }),
+    /* 带文件任务确认新建工作区时，复用与 hub_create_workspace 同一套白名单建目录+登记流程。 */
+    createWorkspace: (options) => createWorkspaceAtPath({ ...options, createIfMissing: true }) })
   executionMonitor.run().catch(error => logger.warn?.(`[${NS}] 执行核实：${error.message}`))
 
   const dispose = webServer.register({
