@@ -6278,7 +6278,7 @@ window.__ModuleLoader__.load({
             else if (opDown && orbR >= 1.46 && orbR <= 1.92) dragMode = 'spin-ws'
             else if (opDown && orbR >= 1.18 && orbR < 1.40) dragMode = 'spin-tool'
             else if (opDown && orbR >= 1.40 && orbR < 1.46) dragMode = 'spin-ws'
-            else if (distR <= 1.12) dragMode = 'spin-core'
+            else if (distR <= 0.94) dragMode = 'spin-core'
             else if (opDown && orbR > 1.92) dragMode = 'pan'
             else dragMode = 'pan'
           }
@@ -6626,13 +6626,13 @@ window.__ModuleLoader__.load({
             if (skillList[asi] && skillList[asi].active) { firstActSkillIdx = asi; break }
           }
 
-          var mStepPre = memList.length ? Math.max(1, Math.floor(N / Math.min(N, memList.length))) : 1
+          var mCountPre = Math.min(N, memList.length)
           var activeMemUx = 0, activeMemUy = 0, activeMemUz = 0, activeMemCount = 0
           var firstActMemV = null
           var activeMemLabels = []
-          for (var ami = 0; ami < memList.length && ami * mStepPre < N; ami++) {
+          for (var ami = 0; ami < mCountPre; ami++) {
             if (memList[ami] && memList[ami].active) {
-              var amv = verts[(ami * mStepPre + 3) % N]
+              var amv = verts[(Math.floor((ami * N) / mCountPre) + 3) % N]
               if (!firstActMemV) firstActMemV = amv
               activeMemUx += amv.ux; activeMemUy += amv.uy; activeMemUz += amv.uz
               activeMemCount += 1
@@ -6687,10 +6687,10 @@ window.__ModuleLoader__.load({
               if (ht > 0.15 && ht < 4.5) orbHoverR = Math.hypot(ht * hsx, ht * hsy, fov * (ht - 1))
             }
           }
-          var pauseSkill = hoverKind === 'skill' || (mouseIn && !dragMode && hoverKind !== 'mem' && hoverKind !== 'tool' && hoverKind !== 'ws' && hoverKind !== 'chat' && orbHoverR >= 0.48 && orbHoverR <= 0.74)
+          var pauseSkill = hoverKind === 'skill' || (mouseIn && !dragMode && hoverKind !== 'mem' && hoverKind !== 'tool' && hoverKind !== 'ws' && hoverKind !== 'chat' && orbHoverR >= 0.38 && orbHoverR <= 0.60)
           var pauseTool = hoverKind === 'tool' || (mouseIn && !dragMode && hoverKind !== 'mem' && hoverKind !== 'ws' && hoverKind !== 'chat' && orbHoverR >= 1.18 && orbHoverR < 1.40)
           var pauseWs = hoverKind === 'ws' || hoverKind === 'chat' || (mouseIn && !dragMode && hoverKind !== 'mem' && hoverKind !== 'tool' && orbHoverR >= 1.46 && orbHoverR <= 2.02)
-          var pauseCore = memLockedNow || hoverKind === 'mem' || (mouseIn && !dragMode && !pauseTool && !pauseWs && hoverScreenR <= 1.04)
+          var pauseCore = memLockedNow || hoverKind === 'mem' || (mouseIn && !dragMode && !pauseTool && !pauseWs && hoverScreenR <= 0.90)
 
           // 旋转：dt 增量平滑积分；悬停/选中记忆节点或球壳时立刻静止球壳（含刹停惯性），移开且未选中后恢复
           if (dragMode === 'spin-core') {
@@ -6871,8 +6871,10 @@ window.__ModuleLoader__.load({
             if (ringGlyphs[ugi].flash > 0) ringGlyphs[ugi].flash = Math.max(0, ringGlyphs[ugi].flash - dt * 1.4)
           }
 
-          // ── 空间 4 层功能化轨道：核内(0.54R~0.68R)=已装技能，球壳(1.0R)=记忆，一轨(1.24R~1.36R)=实时工具，二轨(1.50R~1.66R)=工作区+外围对话星点 ──
-          var R_SK_IN = 0.54, R_SK_OUT = 0.68   // 核内（记忆壳内部）：已装技能（跟随中枢主题配色）
+          // ── 空间 4 层功能化轨道：中枢球体相对外轨缩至 0.80R，正面 32° 倾角下与一轨清晰留白 ──
+          var CORE_R_SCALE = 0.80
+          var R_CORE = R * CORE_R_SCALE
+          var R_SK_IN = 0.43, R_SK_OUT = 0.545  // 核内（记忆壳内部）：已装技能（跟随中枢主题配色）
           var R_T1_IN = 1.24, R_T1_OUT = 1.36   // 一轨：实时工具（宿主真实已注册工具 + 实时调用）
           var R_W2_IN = 1.50, R_W2_OUT = 1.66   // 二轨：全部可运行工作区 + 无连线外围对话星光点
           var hoverTagDraw = null
@@ -7371,12 +7373,12 @@ window.__ModuleLoader__.load({
             var disp = 1.0 + Math.sin(vertPhase * v.f1 + v.ph1) * v.amp * dispScale
               + Math.cos(vertPhase * v.f2 * 0.75 + v.ph2) * (v.amp * 0.32 * dispScale)
               + breathVal * 0.095 * smoothEnergy
-            var x0 = v.ux * disp, y0 = v.uy * disp, z0 = v.uz * disp
+            var x0 = v.ux * disp * CORE_R_SCALE, y0 = v.uy * disp * CORE_R_SCALE, z0 = v.uz * disp * CORE_R_SCALE
             var x1 = mCore[0] * x0 + mCore[1] * y0 + mCore[2] * z0
             var y2 = mCore[3] * x0 + mCore[4] * y0 + mCore[5] * z0
             var z2 = mCore[6] * x0 + mCore[7] * y0 + mCore[8] * z0
             var p = fov / Math.max(0.8, fov + z2)
-            proj[vi] = { x: cx + x1 * R * p, y: cy + y2 * R * p, z: z2, p: p, ny: y2, v: v }
+            proj[vi] = { x: cx + x1 * R * p, y: cy + y2 * R * p, z: z2 / CORE_R_SCALE, p: p, ny: y2 / CORE_R_SCALE, v: v }
           }
 
           // ── C. 背面晶格连边 ──
@@ -7399,7 +7401,7 @@ window.__ModuleLoader__.load({
 
           // ── D. 柔和通透的体积发光核心（运行时随呼吸饱满胀缩，峰值柔和不过曝） ──
           var coreScale = 0.42 + idleBreath * 0.035 * (1 - smoothEnergy) + breathVal * 0.22 * smoothEnergy + doneBloom * 0.1
-          var coreR = R * coreScale
+          var coreR = R_CORE * coreScale
           var coreG = ctx.createRadialGradient(cx, cy, 0, cx, cy, coreR)
           coreG.addColorStop(0.00, 'rgba(' + pal.core0 + ',' + Math.min(0.92, (0.62 + breathVal * 0.18 * smoothEnergy) * prefCore).toFixed(3) + ')')
           coreG.addColorStop(0.24, 'rgba(' + pal.core1 + ',' + Math.min(0.88, (0.38 + breathVal * 0.2 * smoothEnergy) * prefCore).toFixed(3) + ')')
@@ -7422,10 +7424,10 @@ window.__ModuleLoader__.load({
             var dx1 = mCore[0] * du.x + mCore[1] * du.y + mCore[2] * du.z
             var dy2 = mCore[3] * du.x + mCore[4] * du.y + mCore[5] * du.z
             var dz2 = mCore[6] * du.x + mCore[7] * du.y + mCore[8] * du.z
-            var dp = fov / Math.max(0.8, fov + dz2)
+            var dp = fov / Math.max(0.8, fov + dz2 * CORE_R_SCALE)
             var da = clamp((1.1 - dz2) / 2.2, 0.15, 0.85) * (0.55 + 0.45 * Math.sin(T * 1.8 + du.ph))
             ctx.fillStyle = 'rgba(' + pal.core0 + ',' + da.toFixed(3) + ')'
-            ctx.beginPath(); ctx.arc(cx + dx1 * R * dp, cy + dy2 * R * dp, du.s * dp * (dpr * 0.55), 0, TAU); ctx.fill()
+            ctx.beginPath(); ctx.arc(cx + dx1 * R_CORE * dp, cy + dy2 * R_CORE * dp, du.s * dp * (dpr * 0.55), 0, TAU); ctx.fill()
           }
 
           // ── E. 半透明晶格三角薄面 ──
@@ -7434,10 +7436,10 @@ window.__ModuleLoader__.load({
             var tz = (p0.z + p1.z + p2.z) / 3
             if (tz > 0.25) continue
             var mx = (p0.x + p1.x + p2.x) / 3 - cx, my = (p0.y + p1.y + p2.y) / 3 - cy
-            var radial = clamp(Math.hypot(mx, my) / R, 0, 1.15)
+            var radial = clamp(Math.hypot(mx, my) / R_CORE, 0, 1.15)
             var tAlpha = Math.min(0.24, Math.pow(radial, 1.6) * clamp((0.6 - tz) / 1.6, 0.12, 1) * (0.075 + breathVal * 0.03 * smoothEnergy) * visMul)
             if (tAlpha < 0.006) continue
-            ctx.fillStyle = 'rgba(' + ((my > R * 0.22) ? pal.lo : pal.line) + ',' + tAlpha.toFixed(3) + ')'
+            ctx.fillStyle = 'rgba(' + ((my > R_CORE * 0.22) ? pal.lo : pal.line) + ',' + tAlpha.toFixed(3) + ')'
             ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.closePath(); ctx.fill()
           }
 
@@ -7446,7 +7448,7 @@ window.__ModuleLoader__.load({
             var ed2 = edges[ei2], pa2 = proj[ed2[0]], pb2 = proj[ed2[1]], mz2 = (pa2.z + pb2.z) * 0.5
             if (mz2 > 0.05) continue
             var emx = (pa2.x + pb2.x) * 0.5 - cx, emy = (pa2.y + pb2.y) * 0.5 - cy
-            var radF = clamp(Math.hypot(emx, emy) / R, 0.25, 1.15)
+            var radF = clamp(Math.hypot(emx, emy) / R_CORE, 0.25, 1.15)
             var df2 = clamp((0.85 - mz2) / 1.85, 0.15, 1) * (0.28 + 0.72 * Math.pow(radF, 1.35))
             ctx.strokeStyle = 'rgba(' + (((pa2.ny + pb2.ny) * 0.5 > 0.22) ? pal.lo : pal.line) + ',' + Math.min(1, df2 * (0.58 + breathVal * 0.22 * smoothEnergy) * visMul).toFixed(3) + ')'
             ctx.lineWidth = Math.max(0.82, 1.12 * df2 * lwMul * (dpr * 0.55))
@@ -7456,7 +7458,7 @@ window.__ModuleLoader__.load({
           // ── G. 星光顶点（静止时柔和微闪，运行时呼吸同步提亮） ──
           for (var pi2 = 0; pi2 < N; pi2++) {
             var pt = proj[pi2]
-            var radP = clamp(Math.hypot(pt.x - cx, pt.y - cy) / R, 0.15, 1.2)
+            var radP = clamp(Math.hypot(pt.x - cx, pt.y - cy) / R_CORE, 0.15, 1.2)
             var twinkle = 0.72 + 0.28 * Math.sin(T * pt.v.twSp + pt.v.twPh)
             var pdf = clamp((1.1 - pt.z) / 2.1, 0.12, 1) * (0.3 + 0.7 * Math.pow(radP, 1.15)) * twinkle
             var glowCol = (pt.ny > 0.22) ? pal.lo : pal.hi
@@ -7468,15 +7470,15 @@ window.__ModuleLoader__.load({
           }
           ctx.restore()
 
-          // ── G2. 中枢球包裹节点：记忆点与光点流颜色完全跟随当前中枢主题；全部活跃注入记忆均显示记忆名称 ──
+          // ── G2. 中枢球包裹节点：记忆点与光点流颜色完全跟随当前中枢主题；浮点均匀映射到 118 个晶格顶点满球铺开 ──
           var activeMemTags = []
           if (memList.length) {
             ctx.save()
             ctx.globalCompositeOperation = 'lighter'
-            var mStep = Math.max(1, Math.floor(N / Math.min(N, memList.length)))
-            for (var mi3 = 0; mi3 < memList.length && mi3 * mStep < N; mi3++) {
+            var mCount = Math.min(N, memList.length)
+            for (var mi3 = 0; mi3 < mCount; mi3++) {
               var mm3 = memList[mi3]
-              var mp3 = proj[(mi3 * mStep + 3) % N]
+              var mp3 = proj[(Math.floor((mi3 * N) / mCount) + 3) % N]
               var mdf3 = clamp((1.15 - mp3.z) / 2.2, 0.22, 1)
               var mKey3 = 'mem:' + (mm3.rawPath || mm3.path || mm3.label || mi3)
               var isHovM3 = hoveredKey === mKey3
@@ -7530,9 +7532,9 @@ window.__ModuleLoader__.load({
             ctx.restore()
           }
 
-          // ── H. 贴身极简校准双细环（已去除紧贴球壳的放射短竖线，画面更通透） ──
-          var rRing1 = R * (1.07 + breathVal * 0.03 * smoothEnergy)
-          var rRing2 = R * 1.155
+          // ── H. 贴身极简校准双细环（同步按 R_CORE 缩放，与正面一轨保持清晰留白） ──
+          var rRing1 = R_CORE * (1.06 + breathVal * 0.03 * smoothEnergy)
+          var rRing2 = R_CORE * 1.13
           ctx.strokeStyle = 'rgba(' + pal.ring + ',' + Math.min(0.85, (0.24 + breathVal * 0.2 * smoothEnergy) * visMul).toFixed(3) + ')'
           ctx.lineWidth = Math.max(0.8, 0.9 * lwMul * (dpr * 0.55))
           ctx.beginPath(); ctx.arc(cx, cy, rRing1, 0, TAU); ctx.stroke()
@@ -24596,25 +24598,58 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
         ) : null
         var jarvisOverlay = jarvisOpen
           ? (function () {
+              var jAllSessions = Array.isArray(sessionList)
+                ? sessionList
+                : (sessionList && sessionList.byId
+                    ? (Array.isArray(sessionList.ids) && sessionList.ids.length
+                        ? sessionList.ids.map(function (id) { return sessionList.byId[id] }).filter(Boolean)
+                        : Object.keys(sessionList.byId).map(function (id) { return sessionList.byId[id] }).filter(Boolean))
+                    : [])
+              function findJarvisSession(sid) {
+                if (!sid) return null
+                if (sessionList && sessionList.byId && sessionList.byId[sid]) return sessionList.byId[sid]
+                for (var fsi = 0; fsi < jAllSessions.length; fsi++) {
+                  var fs = jAllSessions[fsi]
+                  if (fs && (fs.id === sid || fs.sessionId === sid)) return fs
+                }
+                return null
+              }
+              function lookupModelDisplayName(rawModel, rawProvider) {
+                var mid = String(rawModel || '').trim()
+                if (!mid) return ''
+                var pid = String(rawProvider || '').trim()
+                if (Array.isArray(modelGroups)) {
+                  for (var mgi = 0; mgi < modelGroups.length; mgi++) {
+                    var mg = modelGroups[mgi]
+                    if (!mg || !Array.isArray(mg.models)) continue
+                    if (pid && mg.id && mg.id !== pid) continue
+                    for (var mmi = 0; mmi < mg.models.length; mmi++) {
+                      var mr = mg.models[mmi]
+                      if (mr && mr.id === mid) return String(mr.name || mr.id)
+                    }
+                  }
+                }
+                return mid
+              }
               var jTarget = jarvisLastTarget || null
               var jCard = jTarget && jTarget.cardKey ? findCardById(jTarget.cardKey) : null
               var jSid = (jTarget && jTarget.sessionId) || (jCard && (jCard.sessionId || jCard.assignmentSessionId)) || ''
-              var jSess = jSid && Array.isArray(sessionList)
-                ? sessionList.find(function (s) { return s && (s.id === jSid || s.sessionId === jSid) })
-                : null
+              var jSess = findJarvisSession(jSid)
               var jAcp = jSid && brainAcpRuns ? brainAcpRuns[jSid] : null
               /* 全局实时活跃会话采集：无论从主输入框、追问框还是 ACP 发起，
                * 只要有任务正在运行/排队/等待审批，JARVIS 3D 核心就会立刻点亮并跟踪！ */
               var jLiveRuns = []
               var jSeenSid = {}
               function resolveRunAgentModel(sid, sObj, acpRow) {
+                var sess = sObj || findJarvisSession(sid)
                 var aName = ''
                 var mName = ''
+                var mProvider = ''
                 var followInfo = sid && brainFollowAcpMap ? brainFollowAcpMap[sid] : null
                 var isAcpRun = !!(
                   (acpRow && acpRow.mode === 'acp') ||
                   (followInfo && followInfo.acpMode) ||
-                  (sObj && typeof isAcpSessionSummary === 'function' && isAcpSessionSummary(sObj))
+                  (sess && typeof isAcpSessionSummary === 'function' && isAcpSessionSummary(sess))
                 )
                 if (isAcpRun) {
                   var agId = (followInfo && followInfo.agentId) || (acpRow && acpRow.agentId) || defaultAcpAgentId || ''
@@ -24636,16 +24671,46 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                     mName = (typeof acpModelLabel === 'function' ? acpModelLabel(agId, acpModId) : '') || acpModId
                   }
                 } else {
-                  // 标准模式也统一标识为 DSH
+                  // 标准模式统一标识为 DSH
                   aName = 'DSH'
-                }
-                if (!mName && sObj && sObj.projectionValues && sObj.projectionValues.modelSelection) {
-                  var ms = sObj.projectionValues.modelSelection
-                  var pickM = ms.lastUsed || ms.selected || null
-                  if (pickM && typeof pickM === 'object') {
-                    if (pickM.model) mName = String(pickM.model)
+                  // 1. 若在脑图追问框为本会话显式选过模型，优先读之
+                  var pickedFollowVal = sid && brainFollowModels && Object.prototype.hasOwnProperty.call(brainFollowModels, sid)
+                    ? String(brainFollowModels[sid] || '')
+                    : ''
+                  if (pickedFollowVal) {
+                    var pfParts = splitModelValue(pickedFollowVal)
+                    if (pfParts && pfParts.model) {
+                      mProvider = pfParts.provider || ''
+                      mName = pfParts.model
+                    }
                   }
                 }
+                // 2. 会话投影 modelSelection（next 优先于 lastUsed，兼容 selected）
+                if (!mName && sess && sess.projectionValues && sess.projectionValues.modelSelection) {
+                  var ms = sess.projectionValues.modelSelection
+                  var pickM = ms.next || ms.lastUsed || ms.selected || null
+                  if (pickM && typeof pickM === 'object' && pickM.model) {
+                    mProvider = typeof pickM.provider === 'string' ? pickM.provider : ''
+                    mName = String(pickM.model)
+                  }
+                }
+                // 3. 实时采样事件流中的 request/header 模型
+                if (!mName && sid && jarvisLiveSnaps && Array.isArray(jarvisLiveSnaps[sid])) {
+                  var lEnts = jarvisLiveSnaps[sid]
+                  for (var lei = lEnts.length - 1; lei >= 0; lei--) {
+                    var le = lEnts[lei]
+                    var lev = (le && le.event) || le
+                    var lData = lev && lev.data
+                    if (!lData || typeof lData !== 'object') continue
+                    var hdrM = (lData.header && lData.header.model) || lData.model || ''
+                    if (hdrM) {
+                      mProvider = String((lData.header && lData.header.provider) || lData.provider || '')
+                      mName = String(hdrM)
+                      break
+                    }
+                  }
+                }
+                // 4. 任务卡记录的 modelId / acpModel
                 if (!mName && board && Array.isArray(board.columns)) {
                   for (var rci = 0; rci < board.columns.length && !mName; rci++) {
                     var rCards = board.columns[rci] && Array.isArray(board.columns[rci].cards) ? board.columns[rci].cards : []
@@ -24654,43 +24719,50 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                       if (!rc || (rc.sessionId !== sid && rc.assignmentSessionId !== sid)) continue
                       if (isAcpRun && !aName && rc.acpAgent) aName = String(rc.acpAgent)
                       if (rc.acpModel) mName = String(rc.acpModel)
-                      else if (rc.modelId) mName = String(rc.modelId)
+                      else if (rc.modelId) {
+                        mProvider = rc.modelProvider ? String(rc.modelProvider) : ''
+                        mName = String(rc.modelId)
+                      }
                       break
                     }
                   }
                 }
-                var shortM = String(mName || '').replace(/^[^/@]+[@/]/, '').slice(0, 20)
+                // 5. 标准模式新会话兜底：宿主当前默认模型（与原生输入框默认模型位一致）
+                if (!mName && !isAcpRun && defaultModel && defaultModel.model) {
+                  mProvider = defaultModel.provider ? String(defaultModel.provider) : ''
+                  mName = String(defaultModel.model)
+                }
+                var prettyM = !isAcpRun && mName ? lookupModelDisplayName(mName, mProvider) : mName
+                var shortM = String(prettyM || '').replace(/^[^/@]+[@/]/, '').slice(0, 24)
                 var shortA = String(aName || '').slice(0, 14)
                 return { agent: shortA, model: shortM, agentModelLabel: (shortA && shortM) ? (shortA + ' · ' + shortM) : (shortM || shortA) }
               }
-              if (Array.isArray(sessionList)) {
-                sessionList.forEach(function (s) {
-                  if (!s) return
-                  var sid = s.id || s.sessionId || ''
-                  if (!sid || jSeenSid[sid]) return
-                  var acpRow = brainAcpRuns && brainAcpRuns[sid]
-                  var isRun = !!(s.running || s.state === 'running' || s.busy || (acpRow && acpRow.running))
-                  if (!isRun) return
-                  jSeenSid[sid] = true
-                  var rm = resolveRunAgentModel(sid, s, acpRow)
-                  jLiveRuns.push({
-                    sid: sid,
-                    title: s.title || s.displayTitle || (acpRow && acpRow.title) || sid.slice(0, 18),
-                    tag: acpRow && acpRow.running ? 'ACP' : '运行中',
-                    agent: rm.agent,
-                    model: rm.model,
-                    agentModelLabel: rm.agentModelLabel,
-                    warn: false
-                  })
+              jAllSessions.forEach(function (s) {
+                if (!s) return
+                var sid = s.id || s.sessionId || ''
+                if (!sid || jSeenSid[sid]) return
+                var acpRow = brainAcpRuns && brainAcpRuns[sid]
+                var isRun = !!(s.running || s.state === 'running' || s.busy || (acpRow && acpRow.running))
+                if (!isRun) return
+                jSeenSid[sid] = true
+                var rm = resolveRunAgentModel(sid, s, acpRow)
+                jLiveRuns.push({
+                  sid: sid,
+                  title: s.title || s.displayTitle || (acpRow && acpRow.title) || sid.slice(0, 18),
+                  tag: acpRow && acpRow.running ? 'ACP' : '运行中',
+                  agent: rm.agent,
+                  model: rm.model,
+                  agentModelLabel: rm.agentModelLabel,
+                  warn: false
                 })
-              }
+              })
               if (brainAcpRuns && typeof brainAcpRuns === 'object') {
                 Object.keys(brainAcpRuns).forEach(function (sid) {
                   if (jSeenSid[sid]) return
                   var acpRow = brainAcpRuns[sid]
                   if (acpRow && acpRow.running) {
                     jSeenSid[sid] = true
-                    var rmA = resolveRunAgentModel(sid, null, acpRow)
+                    var rmA = resolveRunAgentModel(sid, findJarvisSession(sid), acpRow)
                     jLiveRuns.push({
                       sid: sid,
                       title: acpRow.title || sid.slice(0, 18),
@@ -24711,7 +24783,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
               var jPrevRunSids = Array.isArray(jarvisRunSidsRef.current) ? jarvisRunSidsRef.current : []
               jPrevRunSids.forEach(function (sid) {
                 if (!sid || jNowRunSet[sid] || jarvisPendingDoneRef.current[sid]) return
-                var sObj = Array.isArray(sessionList) ? sessionList.find(function (s) { return s && (s.id === sid || s.sessionId === sid) }) : null
+                var sObj = findJarvisSession(sid)
                 var acpDone = brainAcpRuns && brainAcpRuns[sid]
                 jarvisPendingDoneRef.current[sid] = {
                   sid: sid,
@@ -24778,9 +24850,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
               jarvisRunSidsRef.current = jLiveRuns.map(function (r) { return r.sid })
               /* 已执行任务等面板选中的会话与所属工作区也点亮并转到正面（与运行态共用高亮机制）。 */
               var jSelectedSid = brainPickSession || ''
-              var jSelObj = jSelectedSid && Array.isArray(sessionList)
-                ? sessionList.find(function (s) { return s && (s.id === jSelectedSid || s.sessionId === jSelectedSid) })
-                : null
+              var jSelObj = findJarvisSession(jSelectedSid)
               var jSelectedWs = jSelObj ? (sessionWorkspaceId(jSelObj) || brainOwner(jSelObj)) : ''
               var jOrbitWorkspaces = []
               var jOrbitTools = []
@@ -24840,7 +24910,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                 })
               }
               jLiveRuns.forEach(function (run) {
-                var sObj = Array.isArray(sessionList) ? sessionList.find(function (s) { return s && (s.id === run.sid || s.sessionId === run.sid) }) : null
+                var sObj = findJarvisSession(run.sid)
                 var widR = sObj ? sessionWorkspaceId(sObj) : ''
                 attachOrbitChat(run.sid, widR, run.title, true, false)
               })
@@ -25147,8 +25217,10 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
               }
               if (Array.isArray(jarvisMemItems)) {
                 jarvisMemItems.forEach(function (mi) {
-                  if (!mi || !mi.label || jMemSeen[mi.label]) return
-                  jMemSeen[mi.label] = 1
+                  if (!mi || !mi.label) return
+                  var mDedupKey = mi.rawPath || mi.path || mi.label
+                  if (jMemSeen[mDedupKey]) return
+                  jMemSeen[mDedupKey] = 1
                   var memActive = false
                   if (jActiveWsNames.length) {
                     // 严格按图谱直连边 owners 精确匹配当前运行的工作区本身，杜绝宽泛路径子串误点亮整个域
@@ -25171,7 +25243,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
               var jSkillTotal = jOrbitSkills.length
               var jOrbitData = {
                 workspaces: jOrbitWorkspaces,
-                memories: jOrbitMemories.slice(0, 64),
+                memories: jOrbitMemories.slice(0, 118),
                 tools: jOrbitTools.slice(0, 64),
                 skills: jOrbitSkills.slice(0, 48),
                 liveRuns: jLiveRuns.slice(0, 6)
