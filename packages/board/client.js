@@ -7417,7 +7417,19 @@ window.__ModuleLoader__.load({
       function fetchGraphData() {
         setLoading(true); setErrText('')
         fetch('/obsidian/api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'graph' }) })
-          .then(function (r) { return r.json() })
+          .then(function (r) {
+            /* 记忆图谱的数据接口由 dsh-obsidian-panel 插件提供。全新用户没装它时
+             * 这里是 404 空响应，直接 r.json() 会抛「Unexpected end of JSON input」——
+             * 换成能看懂的一句话（顺带说清楚装什么插件）。 */
+            if (r.status === 404 || r.status === 501) {
+              throw new Error('记忆图谱需要安装并启用「Obsidian 笔记面板（dsh-obsidian-panel）」插件（当前没有它的接口）')
+            }
+            if (!r.ok) throw new Error('记忆图谱接口出错（HTTP ' + r.status + '）')
+            return r.text().then(function (text) {
+              if (!text) throw new Error('记忆图谱接口没有返回数据（可能是 Obsidian 笔记面板插件未启用）')
+              try { return JSON.parse(text) } catch (error) { throw new Error('记忆图谱接口返回的不是有效 JSON（HTTP ' + r.status + '）') }
+            })
+          })
           .then(function (data) {
             setLoading(false)
             if (!data || data.ok !== true) throw new Error((data && data.error) || '加载失败')
