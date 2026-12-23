@@ -69,6 +69,7 @@ Object.assign(c, {
   workspaces, wsTitle: {}, brainAliases: {}, brainAliasKey: (x) => x, localParents: {},
   brainArchives: {}, brainHiddenSessions: {}, brainAcpRuns: {},
   brainTooBroad: () => false, brainInside: (a, b) => a !== b && a.startsWith(b + '/'), brainKey: (x) => x,
+  cockpitRootDir: '', cockpitShowOthers: true,
   sessionList: { phase: 'ready', ids: Object.keys(sessionsById), byId: sessionsById }
 })
 
@@ -207,23 +208,23 @@ Object.assign(c, {
   }
 }
 
-/* —— ④c 点「已执行 / 待处理」的一条时，子脑图要跟着切到它所属的母工作区 ——
- * 用户原话：「切换已执行任务 或点击待处理时 把子脑图页面也对用切换」。 */
+/* —— ④c 点「已执行 / 待处理」的一条时，只切详情，不自动切子脑图 ——
+ * 用户原话：「切换会话不要 自动切子网图」。子脑图只由用户双击 / 聚焦菜单切换。 */
 {
-  assert.match(source, /var ensureSubMapForWorkspace = function \(workspaceId\) \{/,
-    '需要一个「按工作区找母工作区并切子脑图」的 helper')
-  const helper = source.slice(source.indexOf('var ensureSubMapForWorkspace = function'), source.indexOf('var pickItem = null') > 0 ? source.length : source.length)
-  assert.match(source, /while \(parentOfAll\[cursor\] && !guard\[cursor\]\)/, 'helper 必须沿父链一路走到根')
-  assert.match(source, /if \(!rootId \|\| rootId === focusRootNow\) return/, '已经在这个子网里就不要重复切换')
-  assert.match(source, /setBrainFocusMode\(\{ mode: 'root', root: rootId \}\)/, 'helper 要真的切换聚焦')
-  /* 三个入口都要调用：已执行行、待授权行、待确认行。 */
-  const calls = (source.match(/ensureSubMapForWorkspace\(/g) || []).length
-  assert.ok(calls >= 3, '已执行 / 待授权 / 待确认三处都要调用 helper，实际 ' + calls + ' 处')
-  assert.match(source, /ensureSubMapForWorkspace\(rowWs\)/, '已执行行要按任务所属工作区切子脑图')
-  assert.match(source, /ensureSubMapForWorkspace\(owner\)/, '待处理行要按会话归属切子脑图（授权 + 确认各一处）')
-  /* 切子脑图不许把刚选中的会话清掉（与 0.72 的「详情不关」一致）。 */
-  const executedHandler = source.slice(source.indexOf("ensureSubMapForWorkspace(rowWs)"), source.indexOf("ensureSubMapForWorkspace(rowWs)") + 320)
-  assert.doesNotMatch(executedHandler, /setBrainPick\(''\)/, '点了已执行行之后不许清选中')
+  assert.doesNotMatch(source, /ensureSubMapForWorkspace/, '不允许再按会话归属自动切子脑图')
+  /* 会话切换入口仍然选中工作区 + 会话、展开回复详情，只是不碰 focusMode。 */
+  const rowAt = source.indexOf('setBrainPick(rowWs)')
+  assert.ok(rowAt > 0, '已执行行仍然选中所属工作区')
+  const executedHandler = source.slice(rowAt, rowAt + 200)
+  assert.match(executedHandler, /setBrainPickSession\(entry\.sessionId\)/, '已执行行仍然选中会话')
+  assert.match(executedHandler, /setBrainReplyOpen\(true\)/, '已执行行仍然展开回复详情')
+  assert.doesNotMatch(executedHandler, /setBrainFocusMode/, '已执行行不许自动切子脑图')
+  const ownerHandlers = source.split('setBrainPick(owner)').slice(1)
+  assert.ok(ownerHandlers.length >= 3, '待授权 / 待确认 / ACP 三个入口仍然存在')
+  ownerHandlers.forEach(function (tail) {
+    assert.match(tail.slice(0, 200), /setBrainPickSession\(sid\)/, '待处理入口仍然选中会话')
+    assert.doesNotMatch(tail.slice(0, 200), /setBrainFocusMode/, '待处理入口不许自动切子脑图')
+  })
 }
 
 /* —— ⑤ 切换子脑图不许关掉详情 ——

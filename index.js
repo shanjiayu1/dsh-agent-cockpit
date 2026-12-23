@@ -29,6 +29,14 @@ export function apply(ctx, rawConfig = {}) {
   if (webServer && typeof webServer.register === 'function') {
     const handler = createCockpitHttpHandler({
       dshHome,
+      /* 首次安装的示例工作区：用宿主工作区注册表登记一下，脑图/侧栏才看得到它。 */
+      registerSampleWorkspace: async (workspacePath, title) => {
+        const registry = (typeof ctx.get === 'function' ? ctx.get('workspaceRegistry') : undefined) || ctx.workspaceRegistry
+        if (!registry || typeof registry.create !== 'function') return null
+        const created = await registry.create(workspacePath, title)
+        if (!created) return null
+        return { workspaceId: created.id || created.workspaceId || '', id: created.id || created.workspaceId || '' }
+      },
       getTools: () => {
         const toolsSvc = (typeof ctx.get === 'function' ? ctx.get('tools') : undefined) || ctx.tools
         const agentsSvc = (typeof ctx.get === 'function' ? ctx.get('agents') : undefined) || ctx.agents

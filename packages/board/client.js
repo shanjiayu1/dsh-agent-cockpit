@@ -4843,6 +4843,10 @@ window.__ModuleLoader__.load({
       '.dtb-jarvis-backdrop.theme-crimson .dtb-jarvis-phase.running,.dtb-jarvis-backdrop.theme-crimson .dtb-jarvis-run-item{border-color:rgba(248,113,113,.52);background:rgba(248,113,113,.16);color:#fee2e2}',
       '.dtb-jarvis-backdrop.theme-crimson .dtb-jarvis-run-tag{background:rgba(248,113,113,.24);color:#fecaca}',
       '.dtb-jarvis-backdrop.theme-crimson .dtb-jarvis-theme-btn.on,.dtb-jarvis-backdrop.theme-crimson .dtb-jarvis-theme-btn:hover{border-color:rgba(248,113,113,.75);background:rgba(248,113,113,.24);color:#fff}',
+      /* 「已完成待查看」：绿色系区别于运行中的主题色，点开即消失 */
+      '.dtb-jarvis-backdrop .dtb-jarvis-run-item.done{border-color:rgba(16,185,129,.42);background:rgba(16,185,129,.14);color:#d1fae5}',
+      '.dtb-jarvis-backdrop .dtb-jarvis-run-item.done:hover{border-color:rgba(52,211,153,.82);background:rgba(16,185,129,.24)}',
+      '.dtb-jarvis-backdrop .dtb-jarvis-run-item.done .dtb-jarvis-run-tag{background:rgba(16,185,129,.24);color:#a7f3d0}',
       '.dtb-jarvis-canvas.clickable{cursor:pointer}',
       '.dtb-jarvis-telemetry{position:absolute;left:18px;top:16px;z-index:2;display:flex;flex-direction:column;gap:8px;min-width:190px;pointer-events:none;font-family:"JetBrains Mono","Cascadia Mono",Consolas,monospace}',
       '.dtb-jarvis-trow{display:flex;align-items:center;gap:8px;font-size:11px;letter-spacing:.06em}',
@@ -5041,6 +5045,10 @@ window.__ModuleLoader__.load({
       return selector ? selector(EMPTY_SESSIONS) : EMPTY_SESSIONS
     }
 
+    /* 子脑图筛选器里的「其他工作区」项：不是真实工作区 id，选中时只显示最外圈的
+     * 外层工作区（物理路径在中枢根目录之外的独立项目），仍按外圈层排布。 */
+    var OTHER_PROJECTS_FOCUS_ID = '__other_projects__'
+    var OTHER_PROJECTS_FOCUS_LABEL = '其他工作区'
     /* ── dsh-agent-cockpit 两圈分组与 showOthers（唯一真源：localStorage） ── */
     var COCKPIT_SHOW_OTHERS_KEY = 'dtb-cockpit-show-others'
     function cockpitLoadShowOthers() {
@@ -6440,7 +6448,7 @@ window.__ModuleLoader__.load({
             matRotY(camCur.tiltY + mouseX * 0.36)
           )
 
-          // ── 预采集当前运行中工作区弧段 & 活跃记忆签名，驱动自动转到正面与局部发散 ──
+          // ── 预采集高亮/运行中工作区弧段 & 活跃记忆签名：active 驱动转正与高亮，running 才驱动外射射线/飞星 ──
           var wCountPre = Math.max(1, wsList.length)
           var wSlotPre = TAU / wCountPre
           var wGapPre = Math.min(0.036, wSlotPre * 0.16)
@@ -6450,15 +6458,22 @@ window.__ModuleLoader__.load({
           for (var awi = 0; awi < wsList.length; awi++) {
             if (wsList[awi] && wsList[awi].active) {
               if (firstActWsIdx < 0) firstActWsIdx = awi
-              var aCPre = (awi + 0.5) * wSlotPre + 0.15
-              activeWsSpans.push([aCPre - wSlotPre * 0.5 + wGapPre * 0.5, aCPre + wSlotPre * 0.5 - wGapPre * 0.5])
               activeWsLabels.push(wsList[awi].wsId || wsList[awi].label || String(awi))
+              var aCPre = (awi + 0.5) * wSlotPre + 0.15
+              if (wsList[awi].running) {
+                activeWsSpans.push([aCPre - wSlotPre * 0.5 + wGapPre * 0.5, aCPre + wSlotPre * 0.5 - wGapPre * 0.5])
+              }
             }
           }
           var hasActiveWs = activeWsSpans.length > 0
           var activeWsSig = activeWsLabels.join('|')
           if (activeWsSig && activeWsSig !== prevActiveWsSig) wsManualHold = 0
           prevActiveWsSig = activeWsSig
+
+          var firstActSkillIdx = -1
+          for (var asi = 0; asi < skillList.length; asi++) {
+            if (skillList[asi] && skillList[asi].active) { firstActSkillIdx = asi; break }
+          }
 
           var mStepPre = memList.length ? Math.max(1, Math.floor(N / Math.min(N, memList.length))) : 1
           var activeMemUx = 0, activeMemUy = 0, activeMemUz = 0, activeMemCount = 0
@@ -6590,7 +6605,15 @@ window.__ModuleLoader__.load({
             }
           }
           if (!pauseSkill) {
-            skillRot += dtAnim * (0.036 + smoothEnergy * 0.022)
+            if (prefAutoFocus && firstActSkillIdx >= 0 && toolManualHold <= 0) {
+              var sSlotPreRot = TAU / Math.max(1, skillList.length)
+              var baseActSa = (firstActSkillIdx + 0.5) * sSlotPreRot + 0.1
+              var skillTgt = aFrontRing - baseActSa
+              var dSkill = Math.atan2(Math.sin(skillTgt - skillRot), Math.cos(skillTgt - skillRot))
+              skillRot += dSkill * Math.min(1, dt * 0.9)
+            } else {
+              skillRot += dtAnim * (0.036 + smoothEnergy * 0.022)
+            }
           }
           if (dragMode !== 'spin-tool' && !pauseTool) {
             if (prefAutoFocus && firstActToolIdx >= 0 && toolManualHold <= 0) {
@@ -6749,16 +6772,26 @@ window.__ModuleLoader__.load({
               ctx.closePath()
               ctx.fill()
               if (sk3.active) {
-                ctx.strokeStyle = 'rgba(' + pal.active + ',' + (sdf * (0.4 + breathVal * 0.34)).toFixed(3) + ')'
-                ctx.lineWidth = 1.0 * (dpr * 0.55)
+                /* 激活技能：发光点 + 呼吸脉冲环 + 球心连线与向心流动光点，核内轨道也能一眼看见 */
+                drawGlowDot(sp3.x, sp3.y, Math.max(14, dm * 4.6), sRgb, Math.min(1, sdf * (0.55 + breathVal * 0.35) * visMul))
+                ctx.strokeStyle = 'rgba(' + pal.core0 + ',' + (sdf * (0.4 + breathVal * 0.45)).toFixed(3) + ')'
+                ctx.lineWidth = 1.15 * (dpr * 0.55)
+                ctx.beginPath(); ctx.arc(sp3.x, sp3.y, dm * (1.8 + breathVal * 0.75), 0, TAU); ctx.stroke()
+                ctx.strokeStyle = 'rgba(' + pal.active + ',' + (sdf * (0.52 + breathVal * 0.36)).toFixed(3) + ')'
+                ctx.lineWidth = 1.35 * (dpr * 0.55)
                 ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(sp3.x, sp3.y); ctx.stroke()
+                for (var spk = 0; spk < 2; spk++) {
+                  var spPh = (T * 0.95 + si3 * 0.27 + spk * 0.5) % 1
+                  var spx = cx + (sp3.x - cx) * spPh, spy = cy + (sp3.y - cy) * spPh
+                  drawGlowDot(spx, spy, Math.max(4, dm * 1.25), pal.core0, Math.min(1, sdf * (0.72 + breathVal * 0.22) * visMul))
+                }
               }
               if (frontOnly || sk3.active) {
                 hitZones.push({ kind: 'skill', x: sp3.x, y: sp3.y, r: Math.max(12, R * 0.068), sid: sk3.sid || '', wsId: '', label: sk3.label || '', key: sKey })
               }
               if (isHovS) {
                 hoverTagDraw = { x: sp3.x, y: sp3.y, text: (sk3.active ? '✦ 技能·激活 ' : sk3.bound ? '◆ 技能·已绑 ' : '◇ 技能 ') + sk3.label, rgb: sRgb }
-              } else if (prefLabels && sk3.active && frontOnly) {
+              } else if (sk3.active && frontOnly) {
                 ctx.save(); ctx.globalCompositeOperation = 'source-over'
                 drawPillTag(sp3.x, sp3.y, '✦ ' + sk3.label, sRgb, true, dpr)
                 ctx.restore()
@@ -6994,14 +7027,14 @@ window.__ModuleLoader__.load({
               ctx.lineWidth = (wLit ? 1.35 : 0.88) * lwMul * (dpr * 0.55)
               ctx.stroke()
 
-              // 运行中工作区：外沿加粗高亮弧线 + 直连球心能量束 + 专属外射全息光束扇（仅在运行工作区向外发散）
+              // 高亮工作区：外沿加粗高亮弧线 + 直连球心能量束；外射全息光束扇仅「真正运行中」的工作区才有
               if (ws.active) {
                 drawArcStroke3D(R_W2_OUT + 0.008, wa0, wa1, 6, orbRX, orbRY, orbRZ, R, fov, cx, cy, 'rgba(' + pal.core0 + ',' + (wdf * 0.92).toFixed(3) + ')', 2.0 * (dpr * 0.55))
                 ctx.strokeStyle = 'rgba(' + pal.active + ',' + (wdf * (0.34 + breathVal * 0.32)).toFixed(3) + ')'
                 ctx.lineWidth = 1.05 * (dpr * 0.55)
                 ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(wp.x, wp.y); ctx.stroke()
                 var radPow = Math.max(0.18, smoothEnergy)
-                var fanRays = Math.max(12, Math.min(26, Math.round((wa1 - wa0) * 34)))
+                var fanRays = ws.running ? Math.max(12, Math.min(26, Math.round((wa1 - wa0) * 34))) : 0
                 for (var frI = 0; frI < fanRays; frI++) {
                   var ft = (frI + 0.5) / fanRays
                   var fang = wa0 + (wa1 - wa0) * ft
@@ -7072,6 +7105,9 @@ window.__ModuleLoader__.load({
                     hoverTagDraw = { x: cp.x, y: cp.y, text: '✦ ' + ch.label + '（' + ws.label + '）', rgb: cRgb }
                   } else if (prefAllWsChats && (frontOnly || ch.active)) {
                     allWsChatTags.push({ x: cp.x, y: cp.y, z: cp.z, text: '✦ ' + ch.label, rgb: cRgb, active: !!ch.active, isChat: true })
+                  } else if (!prefAllWsChats && ch.active) {
+                    /* 隐藏工作区与会话名称时，运行中的会话仍要露出名字。 */
+                    allWsChatTags.push({ x: cp.x, y: cp.y, z: cp.z, text: '✦ ' + ch.label, rgb: cRgb, active: true, isChat: true })
                   }
                 }
               }
@@ -7277,8 +7313,9 @@ window.__ModuleLoader__.load({
           // ── H2. 前景 3D 功能化外部轨道（第一排=工具 / 第二排=全部工作区+对话框） ──
           drawOuterOrbits(true)
 
-          // ── H2b. 可选「显示所有工作区和会话框名称」（左右分侧朝外排布 + 自动纵向避让防重叠） ──
-          if (prefAllWsChats && allWsChatTags.length) {
+          // ── H2b. 可选「显示所有工作区和会话框名称」（左右分侧朝外排布 + 自动纵向避让防重叠）；
+          // 关闭时仍保留运行中会话的名称标签，避免「正在跑却叫不出名字」。 ──
+          if (allWsChatTags.length) {
             var leftTags = [], rightTags = []
             for (var wtI = 0; wtI < allWsChatTags.length; wtI++) {
               var wt = allWsChatTags[wtI]
@@ -10565,15 +10602,19 @@ window.__ModuleLoader__.load({
       /* 原生浏览器那块还有「添加工作区…」入口；接管之后不能把它弄丢：
        * 目录选择走 uiWorkspace.pickDirectory()，登记走工作区控制器的 create。 */
       function addWorkspace() {
-        var picker = workspaceNav && typeof workspaceNav.pickDirectory === 'function' ? workspaceNav : null
-        var creator = workspacesSvc && typeof workspacesSvc.create === 'function' ? workspacesSvc : null
-        if (!picker) {
+        var desktop = typeof window !== 'undefined' ? window.__DSH_DIRECTORY_PICKER__ : null
+        var pick = null
+        if (desktop && typeof desktop.pick === 'function') pick = function () { return desktop.pick() }
+        else if (workspaceNav && typeof workspaceNav.pickDirectory === 'function') pick = function () { return workspaceNav.pickDirectory() }
+        var creator = (workspacesSvc && typeof workspacesSvc.create === 'function') ? workspacesSvc
+          : (workspaceNav && workspaceNav.workspaces && typeof workspaceNav.workspaces.create === 'function' ? workspaceNav.workspaces : null)
+        if (!pick) {
           setAddError('当前版本没有目录选择入口')
           return false
         }
         setAddError('')
         try {
-          var picked = picker()
+          var picked = pick()
           if (!picked || typeof picked.then !== 'function') return false
           picked.then(function (path) {
             if (!path) return null
@@ -11344,6 +11385,18 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
       var jarvisMiniComposer = _bjvmc[0]
       var setJarvisMiniComposer = _bjvmc[1]
       var jarvisRunSidsRef = useRef([])
+      /* 贾维斯「运行中 → 已完成待查看」：跑完但还没点开看过的任务留在卡片上，
+       * 点开（pickJarvisSession）后才消失。只认曾在贾维斯里运行过的会话。 */
+      var jarvisPendingDoneRef = useRef({})
+      /* 技能命中余韵：skillName(lower) → { at, sid }，避免 900ms 轮询漏掉瞬时技能调用 */
+      var jarvisSkillGlowRef = useRef({})
+      /* 选中会话已加载技能缓存：sessionId → { skillName: true }，会话空闲时也能保持高亮 */
+      var jarvisSessionSkillsRef = useRef({})
+      function clearJarvisPendingDone(sid) {
+        if (!sid || !jarvisPendingDoneRef.current[sid]) return
+        delete jarvisPendingDoneRef.current[sid]
+        setJarvisTick(function (v) { return (v + 1) % 10000 })
+      }
       function chooseJarvisSkin(nextSkin) {
         setJarvisSkin(nextSkin)
         try { localStorage.setItem('dtb-jarvis-skin', nextSkin) } catch (e) { /* 忽略 */ }
@@ -11848,6 +11901,11 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
       var _bdg = useState(null)
       var brainDoneGuide = _bdg[0]
       var setBrainDoneGuide = _bdg[1]
+      /* 贾维斯「运行中任务」行的右键菜单：终止任务 / 补充引导。
+       * 单独一份状态，和「已执行任务」菜单互不顶掉；动作复用同一套 terminate / guide 流程。 */
+      var _jrm = useState(null)
+      var jarvisRunMenu = _jrm[0]
+      var setJarvisRunMenu = _jrm[1]
       var _bacp = useState(readBrainAcpRuns)
       var brainAcpRuns = _bacp[0], setBrainAcpRuns = _bacp[1]
       /* 观察到 running → 停止时探一次：没跑完的那一轮要记成「已中断」。
@@ -14879,13 +14937,18 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
         var alive = true
         function pullActiveSessionEvents() {
           var sids = Array.isArray(jarvisRunSidsRef.current) ? jarvisRunSidsRef.current.slice(0, 4) : []
+          /* 选中的会话即便空闲也采样：识别它已经加载过的技能（<skill_content> 等）。
+           * 用 brainBrowseMemory 读最新选中态，避免 [jarvisOpen] effect 的闭包过期。 */
+          var selSid = brainBrowseMemory.pickSession || ''
+          if (selSid && sids.indexOf(selSid) < 0) sids.push(selSid)
           if (!sids.length || !sessionsSvc || typeof sessionsSvc.using !== 'function') return
           sids.forEach(function (sid) {
+            var win = sid === selSid ? 400 : 70
             Promise.resolve(sessionsSvc.using(sid, { source: 'dsh-my-taskboard-jarvis' }, function (reference) {
               return Promise.resolve(reference && reference.ready).catch(function () { return null }).then(function () {
                 var src = reference && reference.binding && reference.binding.eventSource
                 var snap = src && typeof src.getSnapshot === 'function' ? src.getSnapshot() : null
-                var ents = (snap && Array.isArray(snap.entries)) ? snap.entries.slice(-70) : []
+                var ents = (snap && Array.isArray(snap.entries)) ? snap.entries.slice(-win) : []
                 return ents
               })
             })).then(function (ents) {
@@ -14963,7 +15026,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
             setJarvisToolItems(tData.tools)
           })
           .catch(function () { /* 忽略 */ })
-        return function () { alive = false; clearInterval(iv) }
+        return function () { alive = false; clearInterval(iv); jarvisRunSidsRef.current = [] }
       }, [jarvisOpen])
       useEffect(function () {
         return function () {
@@ -15797,7 +15860,27 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
          * 或者持久化里存的是旧 id。落不了地就当作总网，绝不能出现「紧凑布局
          * 却没过滤」这种半截状态。 */
         var focusApplied = false
-        if (focusRoot) {
+        /* 注意：这里用字面量比较——brainLayout 会被既有测试单独抽进 VM 执行，上下文里没有
+         * 模块常量 OTHER_PROJECTS_FOCUS_ID，引自由变量会让那些测试 ReferenceError。 */
+        if (focusRoot === '__other_projects__') {
+          /* 「其他工作区」筛选项：只保留物理路径在中枢根目录之外的外层工作区，但**不**
+           * 设 focusApplied（不改店面/紧凑扇形）——它们仍是顶层根，由后续 cockpitOuterIds
+           * 按路径判定整体归入最外圈独立层，场景照常用虚线外圈画它们。 */
+          var outerFocusSet = {}
+          if (cockpitRootDir) {
+            cockpitPartitionRoots(items.map(function (item) {
+              return { id: item.id, path: item.path || '', parent: parentOf[item.id] || '' }
+            }), cockpitRootDir).otherRoots.forEach(function (id) { outerFocusSet[id] = true })
+          } else {
+            items.forEach(function (item) { if (!parentOf[item.id]) outerFocusSet[item.id] = true })
+          }
+          var outerFocusItems = items.filter(function (item) { return !!outerFocusSet[item.id] })
+          if (outerFocusItems.length) {
+            items = outerFocusItems
+            parentOf = brainVisibleParents(items, parentOf)
+            items.forEach(function (item) { parentOf[item.id] = '' })
+          }
+        } else if (focusRoot) {
           var underFocus = {}
           var walkFocus = function (id) {
             if (!id || underFocus[id]) return
@@ -17795,6 +17878,22 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           document.removeEventListener('keydown', onKey, true)
         }
       }, [brainDoneMenu])
+
+      /* 贾维斯运行中任务右键菜单：点别处或 Esc 关掉，和别的菜单一样。 */
+      useEffect(function () {
+        if (!jarvisRunMenu) return
+        function onDown(event) {
+          if (event.target && event.target.closest && event.target.closest('.dtb-menu')) return
+          setJarvisRunMenu(null)
+        }
+        function onKey(event) { if (event.key === 'Escape') setJarvisRunMenu(null) }
+        document.addEventListener('pointerdown', onDown, true)
+        document.addEventListener('keydown', onKey, true)
+        return function () {
+          document.removeEventListener('pointerdown', onDown, true)
+          document.removeEventListener('keydown', onKey, true)
+        }
+      }, [jarvisRunMenu])
 
       /* 背景菜单：点别处或按 Esc 收起。 */
       useEffect(function () {
@@ -20832,21 +20931,8 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
             focusCentered: focusCentered
           }
         }
-        /* 点「已执行 / 待处理」里的一条时，子脑图也切到它所属的母工作区：
-         * 否则详情指向的会话可能不在当前子网上，看不到上下文。
-         * 已经在这个子网里就什么都不做（避免无谓重排）。 */
-        var ensureSubMapForWorkspace = function (workspaceId) {
-          if (!workspaceId) return
-          var parentOfAll = (hubProbe && hubProbe.parentOf) || {}
-          var cursor = workspaceId, guard = {}
-          while (parentOfAll[cursor] && !guard[cursor]) { guard[cursor] = true; cursor = parentOfAll[cursor] }
-          var rootId = cursor
-          if (!rootId || rootId === focusRootNow) return
-          setBrainFocusMode({ mode: 'root', root: rootId })
-          saveBrainFocusMode('root', rootId)
-          setBrainFocusMenuOpen(false)
-          setNotice('已切换到「' + wsLabel(rootId) + '」子脑图')
-        }
+        /* 切换会话只切详情，不动子脑图：当前子网由用户自己选（双击 / 聚焦菜单），
+         * 点已执行 / 待处理 / 贾维斯运行项时不再自动跳到所属母工作区的子网。 */
         var pickItem = null
         var hoverItem = null
         var i
@@ -22053,6 +22139,56 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
          * 让它在当前上下文里接着做。正在跑就用 steer 插进这一轮，已经结束就用
          * queue 排在后面——这正是「补充」和「再开一个任务」的区别。 */
 
+        /* 贾维斯「运行中任务」行的右键菜单：终止任务 / 补充引导。
+         * 动作复用「已执行任务」的 terminate / guide 流程，只是入口换成 HUD 的运行项。
+         * 「已完成待查看」的条目没有可终止的轮次，终止置灰、引导走 queue。 */
+        function openJarvisRunMenu(event, run) {
+          if (event) { event.preventDefault(); event.stopPropagation() }
+          if (!run || !run.sid) return
+          var width = window.innerWidth || 900
+          var height = window.innerHeight || 700
+          setJarvisRunMenu({
+            sessionId: run.sid,
+            title: run.title || '未命名任务',
+            running: !run.done,
+            x: Math.max(8, Math.min(event ? event.clientX : 40, width - 210)),
+            y: Math.max(8, Math.min(event ? event.clientY : 40, height - 120))
+          })
+        }
+
+        function renderJarvisRunMenu() {
+          if (!jarvisRunMenu) return null
+          var menu = jarvisRunMenu
+          return h('div', {
+            className: 'dtb-menu',
+            style: { left: menu.x + 'px', top: menu.y + 'px' },
+            onPointerDown: stopEvent,
+            onContextMenu: function (event) { event.preventDefault(); event.stopPropagation() }
+          },
+            h('div', { className: 'dtb-menu-label' }, menu.title),
+            h('button', {
+              className: 'dtb-menu-item danger',
+              disabled: !menu.running,
+              title: menu.running
+                ? '停掉这个任务正在跑的这一轮，并把中枢卡片收尾；已排队的后续要求会保留'
+                : '这个任务已经结束，没有正在跑的轮次可终止',
+              onClick: function () {
+                if (!menu.running) return
+                setJarvisRunMenu(null)
+                terminateBrainTask({ sessionId: menu.sessionId, title: menu.title, running: true })
+              }
+            }, '终止任务'),
+            h('button', {
+              className: 'dtb-menu-item',
+              title: '不新起一轮，直接往这个会话补一条要求，让它接着做',
+              onClick: function () {
+                setJarvisRunMenu(null)
+                setBrainDoneGuide({ sessionId: menu.sessionId, title: menu.title, running: !!menu.running, draft: '', busy: false, error: '' })
+              }
+            }, '补充引导')
+          )
+        }
+
         /* 终止：先停会话，再收中枢任务。会话已经停了就继续收卡片，
          * 别让一次「已经停了」的报错把卡片留在进行中。 */
         function terminateBrainTask(entry) {
@@ -22867,8 +23003,6 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                       onClick: function () {
                         /* 大屏脑图里两栏是隐藏的，先退回工作台再选中会话。 */
                         ensureBrainWorkbench()
-                        /* 子脑图跟着切到这条任务所属的母工作区。 */
-                        ensureSubMapForWorkspace(rowWs)
                         setBrainPick(rowWs)
                         setBrainPickSession(entry.sessionId)
                         setBrainReplyOpen(true)
@@ -23241,8 +23375,6 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                     title: title + ' · 点击回到工作台并切换到这个会话处理授权（不跳项目页）',
                     onClick: function () {
                       ensureBrainWorkbench()
-                      /* 子脑图跟着切到这条待处理项所属的母工作区。 */
-                      ensureSubMapForWorkspace(owner)
                       setBrainPick(owner)
                       setBrainPickSession(sid)
                       setBrainReplyOpen(true)
@@ -23263,8 +23395,6 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                     title: title + ' · 点击回到工作台并切换到这个会话作答（不跳项目页）',
                     onClick: function () {
                       ensureBrainWorkbench()
-                      /* 子脑图跟着切到这条待处理项所属的母工作区。 */
-                      ensureSubMapForWorkspace(owner)
                       setBrainPick(owner)
                       setBrainPickSession(sid)
                       setBrainReplyOpen(true)
@@ -23295,7 +23425,6 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                     onClick: function () {
                       if (!sid) { setNotice('这条 ACP 待确认没有绑定对话，请用右侧按钮直接作答'); return }
                       ensureBrainWorkbench()
-                      ensureSubMapForWorkspace(owner)
                       setBrainPick(owner)
                       setBrainPickSession(sid)
                       setBrainReplyOpen(true)
@@ -23422,7 +23551,13 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           if (!focusKids[pid]) focusKids[pid] = []
           focusKids[pid].push(item.id)
         })
+        /* 最外圈独立项目（外层工作区）不再逐个作为第 0 级「母工作区」候选：
+         * 它们在筛选器里统一归成一个「其他工作区」选项，选中就只显示外圈层工作区。 */
+        var focusOuterIds = Array.isArray(focusProbe.outerRootIds) ? focusProbe.outerRootIds.slice() : []
+        var focusOuterSet = {}
+        focusOuterIds.forEach(function (id) { if (id) focusOuterSet[id] = true })
         function focusCount(id) {
+          if (id === OTHER_PROJECTS_FOCUS_ID) return focusOuterIds.length
           var total = 0
           var stack = (focusKids[id] || []).slice()
           var guard = 0
@@ -23441,9 +23576,18 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           focusChain.unshift(focusCursor)
           focusCursor = focusParentOf[focusCursor] || ''
         }
+        /* 「其他工作区」不是真实工作区节点，focusById 里没有它；仍在链上占一格，
+         * 让触发器与面板显示为已选中的「其他工作区」本级。 */
+        if (focusRootNow === OTHER_PROJECTS_FOCUS_ID) focusChain.push(OTHER_PROJECTS_FOCUS_ID)
         function focusOptionsOf(depth) {
-          /* 第 0 级用完整网络的根节点，别跟着当前视图的「只看今天」等过滤走。 */
-          if (depth <= 0) return (focusKids[''] || brainRootIds || []).slice()
+          /* 第 0 级用完整网络的根节点，别跟着当前视图的「只看今天」等过滤走。
+           * 外层工作区不逐个列为「母工作区」：只留一个「其他工作区」选项
+           * （「显示最外圈独立项目」开关关闭、外圈已隐藏时不给这个选项）。 */
+          if (depth <= 0) {
+            var levelRoots = (focusKids[''] || brainRootIds || []).filter(function (id) { return !focusOuterSet[id] })
+            if (focusOuterIds.length && cockpitShowOthers) levelRoots.push(OTHER_PROJECTS_FOCUS_ID)
+            return levelRoots
+          }
           var parentId = focusChain[depth - 1]
           return parentId ? (focusKids[parentId] || []).slice() : []
         }
@@ -23600,6 +23744,35 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                   }
                 })
               }
+              /* 运行中 → 完成：把还没点开看过的任务留在卡片上标「已完成待查看」，
+               * 直到 pickJarvisSession 查看后才移除。只认上一帧还在跑的会话，
+               * 所以贾维斯关闭期间跑完的老任务不会被误标成待查看。 */
+              var jNowRunSet = {}
+              jLiveRuns.forEach(function (r) { jNowRunSet[r.sid] = true })
+              var jPrevRunSids = Array.isArray(jarvisRunSidsRef.current) ? jarvisRunSidsRef.current : []
+              jPrevRunSids.forEach(function (sid) {
+                if (!sid || jNowRunSet[sid] || jarvisPendingDoneRef.current[sid]) return
+                var sObj = Array.isArray(sessionList) ? sessionList.find(function (s) { return s && (s.id === sid || s.sessionId === sid) }) : null
+                var acpDone = brainAcpRuns && brainAcpRuns[sid]
+                jarvisPendingDoneRef.current[sid] = {
+                  sid: sid,
+                  title: (sObj && (sObj.title || sObj.displayTitle)) || (acpDone && acpDone.title) || sid.slice(0, 18),
+                  tag: '已完成待查看',
+                  done: true,
+                  warn: false,
+                  at: Date.now()
+                }
+              })
+              /* 只留最近 20 条待查看，避免长期不点导致无限增长。 */
+              var jPendingKeys = Object.keys(jarvisPendingDoneRef.current)
+              if (jPendingKeys.length > 20) {
+                jPendingKeys.sort(function (a, b) { return (jarvisPendingDoneRef.current[a].at || 0) - (jarvisPendingDoneRef.current[b].at || 0) })
+                jPendingKeys.slice(0, jPendingKeys.length - 20).forEach(function (k) { delete jarvisPendingDoneRef.current[k] })
+              }
+              var jDoneRows = Object.keys(jarvisPendingDoneRef.current).map(function (sid) {
+                return jarvisPendingDoneRef.current[sid]
+              }).filter(function (row) { return !jNowRunSet[row.sid] })
+              var jRunRows = jLiveRuns.concat(jDoneRows)
               var jNeedAttn = (pendingTotalCount || 0) + (pendingCount || 0)
               var jRunning = !!(jLiveRuns.length || coreRunning || (jSess && (jSess.running || jSess.state === 'running' || jSess.busy)) || (jAcp && jAcp.running) || (jCard && jCard.state === 'running'))
               var jCands = (ingressResult && Array.isArray(ingressResult.candidates) && ingressResult.candidates.length)
@@ -23644,6 +23817,12 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                *   二轨（外圈主环）   = 全部可运行工作区 + 无连线伴生对话框星光点 ── */
               void jarvisTick
               jarvisRunSidsRef.current = jLiveRuns.map(function (r) { return r.sid })
+              /* 已执行任务等面板选中的会话与所属工作区也点亮并转到正面（与运行态共用高亮机制）。 */
+              var jSelectedSid = brainPickSession || ''
+              var jSelObj = jSelectedSid && Array.isArray(sessionList)
+                ? sessionList.find(function (s) { return s && (s.id === jSelectedSid || s.sessionId === jSelectedSid) })
+                : null
+              var jSelectedWs = jSelObj ? (sessionWorkspaceId(jSelObj) || brainOwner(jSelObj)) : ''
               var jOrbitWorkspaces = []
               var jOrbitTools = []
               var jOrbitSkills = []
@@ -23653,7 +23832,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
               if (Array.isArray(drawItems)) {
                 drawItems.forEach(function (diW) {
                   if (!diW || !diW.id) return
-                  var entryW = { wsId: diW.id, label: String(diW.title || wsLabel(diW.id) || diW.id).slice(0, 14), sid: '', active: false, sessions: [] }
+                  var entryW = { wsId: diW.id, label: String(diW.title || wsLabel(diW.id) || diW.id).slice(0, 14), sid: '', active: false, running: false, sessions: [] }
                   jWsMap[diW.id] = entryW
                   jOrbitWorkspaces.push(entryW)
                 })
@@ -23663,23 +23842,25 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
               jLiveRuns.forEach(function (r) { jLiveSidSet[r.sid] = 1 })
               var jChatSeen = {}
               var jChatTotal = 0
-              function attachOrbitChat(sidS, widS, titleS, isRunS) {
+              function attachOrbitChat(sidS, widS, titleS, isRunS, isLitS) {
                 if (!sidS || jChatSeen[sidS]) return
                 jChatSeen[sidS] = 1
+                var lit = !!isRunS || !!isLitS
                 var targetW = widS ? jWsMap[widS] : null
-                if (!targetW && isRunS && !focusRootNow) {
+                if (!targetW && lit && (!focusRootNow || sidS === jSelectedSid)) {
                   var wKeyFallback = widS || sidS
-                  targetW = jWsMap[wKeyFallback] || { wsId: widS || '', label: String((widS && wsLabel(widS)) || titleS || sidS.slice(0, 10)).slice(0, 14), sid: sidS, active: true, sessions: [] }
+                  targetW = jWsMap[wKeyFallback] || { wsId: widS || '', label: String((widS && wsLabel(widS)) || titleS || sidS.slice(0, 10)).slice(0, 14), sid: sidS, active: true, running: !!isRunS, sessions: [] }
                   if (!jWsMap[wKeyFallback]) { jWsMap[wKeyFallback] = targetW; jOrbitWorkspaces.unshift(targetW) }
                 }
                 if (!targetW) return
                 jChatTotal += 1
-                if (isRunS) {
+                if (lit) {
                   targetW.active = true
+                  if (isRunS) targetW.running = true
                   if (!targetW.sid) targetW.sid = sidS
                 }
-                var chatItem = { sid: sidS, label: String(titleS || sidS.slice(0, 12)).slice(0, 14), active: isRunS }
-                if (isRunS) targetW.sessions.unshift(chatItem)
+                var chatItem = { sid: sidS, label: String(titleS || sidS.slice(0, 12)).slice(0, 14), active: lit }
+                if (lit) targetW.sessions.unshift(chatItem)
                 else if (targetW.sessions.length < 4) targetW.sessions.push(chatItem)
               }
               if (Array.isArray(satList)) {
@@ -23687,15 +23868,38 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                   if (!sat || sat.fold) return
                   var sidS = sat.id || sat.sessionId || ''
                   var isRunS = !!(sat.running || jLiveSidSet[sidS])
-                  attachOrbitChat(sidS, sat.wsId || '', sat.title || sat.displayTitle || '', isRunS)
+                  attachOrbitChat(sidS, sat.wsId || '', sat.title || sat.displayTitle || '', isRunS, sidS === jSelectedSid)
                 })
               }
               jLiveRuns.forEach(function (run) {
                 var sObj = Array.isArray(sessionList) ? sessionList.find(function (s) { return s && (s.id === run.sid || s.sessionId === run.sid) }) : null
                 var widR = sObj ? sessionWorkspaceId(sObj) : ''
-                attachOrbitChat(run.sid, widR, run.title, true)
+                attachOrbitChat(run.sid, widR, run.title, true, false)
               })
+              /* 选中的会话可能不在当前子网或可见卫星里：补挂到对应工作区，保证高亮与转正。 */
+              if (jSelectedSid && !jChatSeen[jSelectedSid]) {
+                attachOrbitChat(jSelectedSid, jSelectedWs, (jSelObj && (jSelObj.title || jSelObj.displayTitle)) || jSelectedSid.slice(0, 12), false, true)
+              }
+              if (jSelectedWs && jWsMap[jSelectedWs]) jWsMap[jSelectedWs].active = true
               var jActiveSkills = {} // skillName(lower) → sid，反查点亮核内对应的技能弧段
+              /* 多路径识别技能命中：SKILL.md 路径 / <skill_content> 注入块 / Base directory 行 /
+               * /斜杠命令 / skill 工具参数。DSH 常把技能正文直接注入对话，不会再发 SKILL.md 路径的 tool/call。 */
+              function markSkillHit(rawText, tName, sid, sink) {
+                var out = sink || jActiveSkills
+                var raw = String(rawText || ''), m
+                var pRe = /[/\\]([A-Za-z0-9_.-]{2,40})[/\\]SKILL\.md/gi
+                while ((m = pRe.exec(raw)) !== null) out[m[1].toLowerCase()] = sid
+                var tagRe = /<skill_content[^>]*\bname=["']([A-Za-z0-9_.-]{2,40})["']/gi
+                while ((m = tagRe.exec(raw)) !== null) out[m[1].toLowerCase()] = sid
+                var baseRe = /Base directory for this skill:\s*[^\r\n]*?[/\\]([A-Za-z0-9_.-]{2,40})\s*$/gim
+                while ((m = baseRe.exec(raw)) !== null) out[m[1].toLowerCase()] = sid
+                var slashRe = /(?:^|\s)\/([A-Za-z0-9_.-]{2,40})/g
+                while ((m = slashRe.exec(raw)) !== null) out[m[1].toLowerCase()] = sid
+                if (/^skill$/i.test(String(tName || ''))) {
+                  var argRe = /["']?(?:name|skill|skillName)["']?\s*[:=]\s*["']([A-Za-z0-9_.-]{2,40})["']/gi
+                  while ((m = argRe.exec(raw)) !== null) out[m[1].toLowerCase()] = sid
+                }
+              }
               var jActiveToolMap = {} // toolName(lower) → { label, active, warn, sid }，支持 ACP 解包 + 本轮调用余韵高亮
               var ACP_TOOL_ALIASES = {
                 run_command: 'pwsh',
@@ -23737,9 +23941,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                     var tName = unwrapToolName(name, raw)
                     openCalls[cid] = { name: tName, raw: raw }
                     turnTools.push({ cid: cid, name: tName, raw: raw })
-                    // 反查是否调用了某个已安装技能（如 .../skills/<skill-name>/SKILL.md）
-                    var skHit = raw.match(/[/\\]([A-Za-z0-9_.-]{2,40})[/\\]SKILL\.md/i)
-                    if (skHit && skHit[1]) jActiveSkills[skHit[1].toLowerCase()] = run.sid
+                    markSkillHit(raw, tName, run.sid)
                     var mHit = raw.match(/(KEY\.md|MEMORY\.md|CLAUDE\.md|AGENTS\.md|[\u4e00-\u9fa5A-Za-z0-9_-]{2,18}\.md)/i)
                     if (mHit && !/SKILL\.md/i.test(mHit[1]) && !jMemSeen[mHit[1]]) {
                       jMemSeen[mHit[1]] = 1
@@ -23762,10 +23964,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                     if (!ev3 || !d3) continue
                     if (ev3.type === 'user/message') {
                       var uTxt = typeof d3.text === 'string' ? d3.text : JSON.stringify(d3.content || d3.message || '')
-                      var slRe = /\/([A-Za-z0-9_.-]{2,40})/g, slM
-                      while ((slM = slRe.exec(uTxt)) !== null) {
-                        jActiveSkills[slM[1].toLowerCase()] = run.sid
-                      }
+                      markSkillHit(uTxt, '', run.sid)
                     } else if (ev3.type === 'tool/call') {
                       var cid3 = String(d3.callId || ei3)
                       var tn3 = String(d3.name || d3.tool || d3.title || 'tool')
@@ -23801,6 +24000,38 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                     markToolActive(rtName)
                   }
                 } catch (e) { /* 读不到事件窗口时静默跳过 */ }
+              })
+              /* 选中会话「已加载技能」：扫它更长的事件窗口（400 条）并缓存，
+               * 会话空闲时对应技能弧段仍保持高亮，不依赖当前正在运行。 */
+              if (jSelectedSid) {
+                var selEnts = jarvisLiveSnaps && jarvisLiveSnaps[jSelectedSid]
+                var selSkills = {}
+                if (Array.isArray(selEnts)) {
+                  selEnts.forEach(function (ent) {
+                    var evS = ent && ent.event, dS = evS && evS.data
+                    if (!evS || !dS) return
+                    if (evS.type === 'user/message') {
+                      markSkillHit(typeof dS.text === 'string' ? dS.text : JSON.stringify(dS.content || dS.message || ''), '', jSelectedSid, selSkills)
+                    } else if (evS.type === 'tool/call') {
+                      markSkillHit(typeof dS.argsRaw === 'string' ? dS.argsRaw : (typeof dS.arguments === 'string' ? dS.arguments : JSON.stringify(dS.arguments || dS.args || '')), dS.name || dS.tool || dS.title || '', jSelectedSid, selSkills)
+                    } else if (evS.type === 'assistant/message' && dS.message && Array.isArray(dS.message.content)) {
+                      dS.message.content.forEach(function (blk) {
+                        if (!blk || (blk.type !== 'tool_use' && blk.type !== 'tool-call' && blk.type !== 'mcp_tool_use')) return
+                        markSkillHit(typeof blk.arguments === 'string' ? blk.arguments : JSON.stringify(blk.input || blk.arguments || blk.args || ''), blk.name || blk.tool || '', jSelectedSid, selSkills)
+                      })
+                    }
+                  })
+                  jarvisSessionSkillsRef.current[jSelectedSid] = selSkills
+                } else {
+                  var cachedSel = jarvisSessionSkillsRef.current[jSelectedSid] || {}
+                  Object.keys(cachedSel).forEach(function (sk) { selSkills[sk] = jSelectedSid })
+                }
+                Object.keys(selSkills).forEach(function (skLow) { if (!jActiveSkills[skLow]) jActiveSkills[skLow] = selSkills[skLow] })
+              }
+              /* 技能命中写入余韵表（12 秒），避免 900ms 采样漏掉瞬时调用、也保证特效肉眼可见。 */
+              var jSkillNow = Date.now()
+              Object.keys(jActiveSkills).forEach(function (skLow) {
+                jarvisSkillGlowRef.current[skLow] = { at: jSkillNow, sid: jActiveSkills[skLow] }
               })
               // 补充待审批工具（高亮琥珀警示）
               if (Array.isArray(acpPending)) {
@@ -23865,7 +24096,8 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                   var rawSk = String((typeof sk === 'string' ? sk : (sk && (sk.name || sk.id || sk.title))) || '')
                   var skName = rawSk.slice(0, 18)
                   var skLow = rawSk.trim().toLowerCase()
-                  var hitSid = jActiveSkills[skLow] || ''
+                  var glow = jarvisSkillGlowRef.current[skLow]
+                  var hitSid = jActiveSkills[skLow] || (glow && (jSkillNow - glow.at < 12000) ? (glow.sid || 'glow') : '')
                   var isBound = !!jBoundSkills[skLow]
                   if (skName && !jSkillSeen[skLow]) {
                     jSkillSeen[skLow] = 1
@@ -23927,10 +24159,11 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
               }
               var jCompact = !brainFullView
               var jShowTraceCard = !!(ingressBusy || (jarvisTrace && jarvisTrace.status === 'running') || (jSteps.length && (jarvisTrace && jarvisTrace.status === 'error')))
-              var jShowRunCard = !!(jLiveRuns.length > 0)
+              var jShowRunCard = !!(jRunRows.length > 0)
               var jShowAnySide = !!(jShowRunCard || jShowTraceCard || jCands.length)
               function pickJarvisSession(sid) {
                 if (!sid) return
+                clearJarvisPendingDone(sid)
                 ensureBrainWorkbench()
                 var sObj = (sessionList && sessionList.byId && sessionList.byId[sid]) || null
                 var ownerWs = sObj ? brainOwner(sObj) : ''
@@ -24042,13 +24275,17 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                                 h('div', { className: 'dtb-jarvis-card-head' },
                                   h('span', {}, '运行中任务'),
                                   h('span', { className: 'dtb-jarvis-card-head-line', 'aria-hidden': 'true' }),
-                                  h('span', { className: 'dtb-jarvis-card-meta' }, jLiveRuns.length + ' 项')),
-                                h('div', { className: 'dtb-jarvis-steps' }, jLiveRuns.slice(0, 6).map(function (run) {
+                                  h('span', { className: 'dtb-jarvis-card-meta' }, jRunRows.length + ' 项')),
+                                h('div', { className: 'dtb-jarvis-steps' }, jRunRows.slice(0, 6).map(function (run) {
                                   return h('button', {
                                     key: 'jvr-' + run.sid,
                                     type: 'button',
-                                    className: 'dtb-jarvis-run-item',
-                                    onClick: function () { pickJarvisSession(run.sid) }
+                                    className: 'dtb-jarvis-run-item' + (run.done ? ' done' : ''),
+                                    title: run.done
+                                      ? '已完成待查看 · 点击查看后消失；右键可补充引导'
+                                      : '左键定位对话；右键：终止任务 / 补充引导',
+                                    onClick: function () { pickJarvisSession(run.sid) },
+                                    onContextMenu: function (event) { openJarvisRunMenu(event, run) }
                                   },
                                     h('span', { className: 'dtb-jarvis-run-title' }, run.title),
                                     h('span', { className: 'dtb-jarvis-run-tag' + (run.warn ? ' warn' : '') }, run.tag))
@@ -24551,6 +24788,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           renderJarvisMemMenu(),
           renderBrainNodeForkMenu(),
           renderBrainDoneMenu(),
+          renderJarvisRunMenu(),
           renderBrainDoneGuide(),
           renderBrainNewTask(),
           renderWorkspaceParentConfirm(),
@@ -25379,6 +25617,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
 
       function wsLabel(id) {
         if (!id) return '未分配工作区'
+        if (id === OTHER_PROJECTS_FOCUS_ID) return OTHER_PROJECTS_FOCUS_LABEL
         var workspace = workspacePathOf(id)
         if (workspace) {
           var alias = brainAliases[brainAliasKey(workspace.path)] || ''

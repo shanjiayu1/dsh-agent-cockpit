@@ -1,6 +1,6 @@
 {
   "name": "dsh-agent-cockpit",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "DSH Agent Cockpit：整合中枢任务调度（hub）、脑图工作台（board）、分层项目记忆（memory）与作用域技能（skills），提供单库、单根工作目录与脑图两圈视图。",
   "keywords": [
     "dsh",
