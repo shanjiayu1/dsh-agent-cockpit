@@ -427,3 +427,228 @@ test('cockpit-http：GET /tools 读取宿主已注册工具清单并去重排序
     fs.rmSync(tmp, { recursive: true, force: true })
   }
 })
+
+test('memoryEnabled 配置持久化与 HTTP 实时切换回调', async () => {
+  const tmp = makeTempDir()
+  const liveEvents = []
+  const handler = createCockpitHttpHandler({
+    dshHome: tmp,
+    onConfigChange: (saved, patch) => {
+      liveEvents.push({ memoryEnabled: saved.memoryEnabled, patch })
+      return true
+    },
+  })
+
+  function mockReqRes(method, url, body) {
+    const req = {
+      method,
+      url,
+      on(ev, cb) {
+        if (ev === 'data' && body !== undefined) cb(Buffer.from(JSON.stringify(body), 'utf8'))
+        if (ev === 'end') cb()
+      },
+      destroy() {},
+    }
+    let status = 0
+    let text = ''
+    const res = {
+      writeHead(code) { status = code },
+      end(chunk) { text = String(chunk || '') },
+    }
+    return { req, res, getStatus: () => status, getJson: () => JSON.parse(text) }
+  }
+
+  try {
+    // 默认启用
+    assert.equal(readCockpitConfig(tmp).memoryEnabled, true)
+
+    // GET 返回 memoryEnabled: true
+    const g1 = mockReqRes('GET', COCKPIT_API_PREFIX + '/config')
+    await handler(g1.req, g1.res)
+    assert.equal(g1.getStatus(), 200)
+    assert.equal(g1.getJson().memoryEnabled, true)
+
+    // POST 停用内置记忆插件
+    const pOff = mockReqRes('POST', COCKPIT_API_PREFIX + '/config', { memoryEnabled: false })
+    await handler(pOff.req, pOff.res)
+    assert.equal(pOff.getStatus(), 200)
+    assert.equal(pOff.getJson().memoryEnabled, false)
+    assert.equal(pOff.getJson().appliedLive, true)
+    assert.equal(readCockpitConfig(tmp).memoryEnabled, false)
+    assert.equal(JSON.parse(fs.readFileSync(cockpitConfigPath(tmp), 'utf8')).memoryEnabled, false)
+    assert.equal(liveEvents.length, 1)
+    assert.equal(liveEvents[0].memoryEnabled, false)
+
+    // 非布尔值应返回 400
+    const pBad = mockReqRes('POST', COCKPIT_API_PREFIX + '/config', { memoryEnabled: 'no' })
+    await handler(pBad.req, pBad.res)
+    assert.equal(pBad.getStatus(), 400)
+
+    // POST 重新启用内置记忆插件
+    const pOn = mockReqRes('POST', COCKPIT_API_PREFIX + '/config', { memoryEnabled: true })
+    await handler(pOn.req, pOn.res)
+    assert.equal(pOn.getStatus(), 200)
+    assert.equal(pOn.getJson().memoryEnabled, true)
+    assert.equal(readCockpitConfig(tmp).memoryEnabled, true)
+    assert.equal('memoryEnabled' in JSON.parse(fs.readFileSync(cockpitConfigPath(tmp), 'utf8')), false)
+    assert.equal(liveEvents.length, 2)
+    assert.equal(liveEvents[1].memoryEnabled, true)
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('client.js：memoryEnabled=false 时跳过内置记忆子客户端，切换事件可实时挂载与卸载', async () => {
+  const vm = await import('node:vm')
+  const clientPath = path.resolve(import.meta.dirname, '..', 'client.js')
+  const code = fs.readFileSync(clientPath, 'utf8')
+
+  const loaded = []
+  const listeners = new Map()
+  const fetchCalls = []
+  const registeredSlots = new Map()
+  const addedStyles = []
+
+  const sandbox = {
+    window: {
+      __ModuleLoader__: { load(def) { loaded.push(def) } },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set())
+        listeners.get(type).add(fn)
+      },
+      removeEventListener(type, fn) {
+        listeners.get(type)?.delete(fn)
+      },
+    },
+    document: {
+      head: {
+        appendChild(el) { addedStyles.push(el) },
+      },
+      createElement(tag) {
+        const el = {
+          tagName: String(tag || '').toUpperCase(),
+          dataset: {},
+          style: {},
+          textContent: '',
+          removed: false,
+          setAttribute() {},
+          appendChild() {},
+          remove() { el.removed = true },
+        }
+        return el
+      },
+      getElementById() { return null },
+      querySelector() { return null },
+      querySelectorAll() { return [] },
+    },
+    fetch(url) {
+      fetchCalls.push(String(url))
+      if (String(url).includes('/dsh-agent-cockpit/api/v1/config')) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ ok: true, memoryEnabled: false }),
+        })
+      }
+      if (String(url).includes('/memory-evolve/api/config')) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ config: { memoryTabEnabled: true, syncEnabled: false } }),
+        })
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) })
+    },
+    localStorage: { getItem() { return null }, setItem() {}, removeItem() {} },
+    navigator: { language: 'zh-CN' },
+    console,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    URL,
+    Promise,
+    Math,
+    Date,
+    JSON,
+    Object,
+    Array,
+    Map,
+    Set,
+    RegExp,
+    Error,
+    Number,
+    String,
+    Boolean,
+  }
+  sandbox.globalThis = sandbox
+  sandbox.self = sandbox
+
+  vm.runInNewContext(code, sandbox, { filename: 'dsh-agent-cockpit/client.js' })
+  const fakeReact = {
+    createElement() { return null },
+    Fragment: Symbol('Fragment'),
+    useState(v) { return [typeof v === 'function' ? v() : v, () => {}] },
+    useEffect() {},
+    useRef(v) { return { current: v } },
+    useCallback(fn) { return fn },
+    useMemo(fn) { return fn() },
+    memo(c) { return c },
+  }
+  const fakeRequire = (id) => {
+    if (id === 'react') return fakeReact
+    if (id === 'react/jsx-runtime') return { jsx() { return null }, jsxs() { return null }, Fragment: fakeReact.Fragment }
+    if (id === 'react-dom' || id === 'react-dom/client') return { createPortal() { return null } }
+    return {}
+  }
+
+  const exported = loaded[0].factory(fakeRequire)
+  const parentDisposers = []
+  const ctx = {
+    get() { return null },
+    effect(fn) {
+      const d = fn()
+      if (typeof d === 'function') parentDisposers.push(d)
+      return () => { if (typeof d === 'function') d() }
+    },
+    locale: {
+      bind() { return (k) => k },
+      register() { return () => {} },
+    },
+    slots: {
+      inject(_name, fn) { return fn() },
+      register(meta) {
+        registeredSlots.set(meta.id, true)
+        return () => { registeredSlots.delete(meta.id) }
+      },
+    },
+    layout: {},
+    sidebar: {},
+    conversation: {},
+    sessions: {},
+  }
+
+  exported.apply(ctx)
+  await new Promise((r) => setTimeout(r, 30))
+
+  // 停用态：不得请求 /memory-evolve/api/config，也不得注册内置记忆 Tab
+  assert.equal(fetchCalls.some((u) => u.includes('/dsh-agent-cockpit/api/v1/config')), true)
+  assert.equal(fetchCalls.some((u) => u.includes('/memory-evolve/api/config')), false)
+  assert.equal(registeredSlots.has('memory-files'), false)
+
+  // 运行中触发启用事件 → 应即时挂载内置记忆子客户端并注册 Tab
+  for (const fn of listeners.get('dsh-agent-cockpit:settings-change') || []) {
+    fn({ detail: { memoryEnabled: true } })
+  }
+  await new Promise((r) => setTimeout(r, 30))
+  assert.equal(fetchCalls.some((u) => u.includes('/memory-evolve/api/config')), true)
+  assert.equal(registeredSlots.has('memory-files'), true)
+
+  // 运行中再次触发停用事件 → 应即时卸载 Tab 与样式
+  for (const fn of listeners.get('dsh-agent-cockpit:settings-change') || []) {
+    fn({ detail: { memoryEnabled: false } })
+  }
+  assert.equal(registeredSlots.has('memory-files'), false)
+  const memStyle = addedStyles.find((s) => s.dataset && s.dataset.memoryEvolveCss === '1')
+  assert.ok(memStyle && memStyle.removed === true, '卸载时应移除内置记忆样式表')
+
+  while (parentDisposers.length > 0) parentDisposers.pop()()
+})

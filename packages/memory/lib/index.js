@@ -2016,6 +2016,14 @@ export function apply(ctx, rawConfig = {}) {
 
   // 8. Review command (/memory_review)
   ctx.inject(['commands'], (cmdCtx) => {
-    cmdCtx.commands.register(reviewCommand(config, store, null, archive, queue, () => false))
+    const registerCmd = () => {
+      const dispose = cmdCtx.commands.register(reviewCommand(config, store, null, archive, queue, () => false))
+      return typeof dispose === 'function' ? dispose : undefined
+    }
+    if (typeof cmdCtx.effect === 'function') {
+      cmdCtx.effect(registerCmd, 'dsh-memory-evolve: review command')
+    } else {
+      registerCmd()
+    }
   })
 }

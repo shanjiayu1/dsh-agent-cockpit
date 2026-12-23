@@ -7,9 +7,9 @@ window.__ModuleLoader__.load({
   factory: function (require) {
     'use strict'
     var __captured = []
-    function __cockpitCapture(def) {
+    function __cockpitCapture(kind, def) {
       if (def && typeof def.factory === 'function') {
-        __captured.push(def)
+        __captured.push({ kind: kind, id: def.id, factory: def.factory })
       }
     }
 
@@ -47,7 +47,7 @@ window.__ModuleLoader__.load({
  * board never needs the conversation view to be open.
  */
 
-__cockpitCapture({
+__cockpitCapture("board", {
   id: 'dsh-my-taskboard',
   factory(require) {
     'use strict'
@@ -5826,6 +5826,8 @@ __cockpitCapture({
       var orbitDataRef = useRef(props.orbitData || { workspaces: [], memories: [], tools: [] })
       var onPickRef = useRef(props.onPickSession || null)
       var onPickWsRef = useRef(props.onPickWorkspace || null)
+      var onPickMemRef = useRef(props.onPickMemory || null)
+      var memMenuOpenRef = useRef(!!props.memMenuOpen)
       var onContextHitRef = useRef(props.onContextHit || null)
       phaseRef.current = props.phase || 'idle'
       skinRef.current = props.skin || 'stark'
@@ -5835,6 +5837,8 @@ __cockpitCapture({
       orbitDataRef.current = props.orbitData || { workspaces: [], memories: [], tools: [] }
       onPickRef.current = props.onPickSession || null
       onPickWsRef.current = props.onPickWorkspace || null
+      onPickMemRef.current = props.onPickMemory || null
+      memMenuOpenRef.current = !!props.memMenuOpen
       onContextHitRef.current = props.onContextHit || null
       useEffect(function () {
         var canvas = canvasRef.current
@@ -5846,10 +5850,11 @@ __cockpitCapture({
         var TAU = Math.PI * 2
         var T = 0
         // 独立累计相位积分器（严禁把总时长 T 直接乘 smoothEnergy，彻底杜绝会话启动时的瞬时高频抖动/飞射）
-        var vertPhase = 0, memFlowPhase = 0, wsWavePhase = 0, fanPhase = 0
+        var vertPhase = 0, memFlowPhase = 0, wsWavePhase = 0, fanPhase = 0, coreWobblePhase = 0
         var FONT = '"JetBrains Mono","Cascadia Mono","PingFang SC","Microsoft YaHei",monospace'
         var hitZones = []
         var hoveredKey = ''
+        var selectedMemKey = ''
 
         // 配色完全以用户选择的中枢主题为核心（含记忆节点 mem 与运行光效 active，统一平滑融色）
         var palettes = {
@@ -6233,11 +6238,17 @@ __cockpitCapture({
           return d <= span
         }
         function findHit(px, py) {
-          // 优先命中星光点/记忆/工具/技能等精确圆点
+          // 优先命中星光点/记忆/记忆标签/工具/技能（后推入的位于顶层，含记忆常驻胶囊矩形）
           for (var hi = hitZones.length - 1; hi >= 0; hi--) {
             var hz = hitZones[hi]
             if (hz.kind === 'ws') continue
-            if (Math.hypot(px - hz.x, py - hz.y) <= hz.r) return hz
+            if (hz.rect) {
+              var rc = hz.rect
+              var pad = hz.pad || 3
+              if (px >= rc.x - pad && px <= rc.x + rc.w + pad && py >= rc.y - pad && py <= rc.y + rc.h + pad) return hz
+            } else if (Math.hypot(px - hz.x, py - hz.y) <= hz.r) {
+              return hz
+            }
           }
           // 二轨工作区：优先用 3D 反投影整段弧命中（少工作区也能点到整段高亮弧，无盲区）
           var op = projectToOrbPlane(px, py)
@@ -6276,9 +6287,11 @@ __cockpitCapture({
             rightDragMoved = false
           } else {
             // 左键按住：
-            //   优先按 3D 轨道平面反投影半径判轨（避免椭圆倾角把上下工作区误判成核心或一轨）
-            //   在球面投影内且未命中外轨时拨转中枢球
-            if (opDown && orbR >= 1.46 && orbR <= 1.92) dragMode = 'spin-ws'
+            //   先判是否落在记忆节点/胶囊上（避免从边缘记忆标签起手误判成拨转一/二轨）；
+            //   否则按 3D 轨道平面反投影半径判轨，球面内拨转中枢球
+            var hitDown = findHit(px, py)
+            if (hitDown && hitDown.kind === 'mem') dragMode = 'spin-core'
+            else if (opDown && orbR >= 1.46 && orbR <= 1.92) dragMode = 'spin-ws'
             else if (opDown && orbR >= 1.18 && orbR < 1.40) dragMode = 'spin-tool'
             else if (opDown && orbR >= 1.40 && orbR < 1.46) dragMode = 'spin-ws'
             else if (distR <= 1.12) dragMode = 'spin-core'
@@ -6337,6 +6350,7 @@ __cockpitCapture({
               toolManualHold = 8.0
             } else if (dragMode === 'spin-core') {
               // 屏幕空间 3D 轨迹球旋转：支持上下左右全方向拨转，松手带自然惯性滑行（手动拨转后暂缓自动对正 6 秒）
+              if (dragMoved && selectedMemKey) selectedMemKey = ''
               var dRy = -stepX * 0.0085
               var dRx = stepY * 0.0085
               coreMat = matOrthonormalize(matMul(matMul(matRotX(dRx), matRotY(dRy)), coreMat))
@@ -6348,7 +6362,7 @@ __cockpitCapture({
           }
           var hit = findHit(mousePX, mousePY)
           hoveredKey = hit ? hit.key : ''
-          canvas.classList.toggle('clickable', !!(hit && (hit.sid || hit.wsId)))
+          canvas.classList.toggle('clickable', !!(hit && (hit.sid || hit.wsId || hit.kind === 'mem')))
         }
         function onPointerUp(ev) {
           if (!dragMode) return
@@ -6389,6 +6403,21 @@ __cockpitCapture({
           var px = (ev.clientX - rect.left) * dprNow
           var py = (ev.clientY - rect.top) * dprNow
           var hit = findHit(px, py)
+          if (hit && hit.kind === 'mem') {
+            if (selectedMemKey === hit.key) {
+              selectedMemKey = ''
+              if (typeof onPickMemRef.current === 'function') onPickMemRef.current(ev, null)
+            } else {
+              selectedMemKey = hit.key
+              coreVelX = 0; coreVelY = 0
+              if (typeof onPickMemRef.current === 'function') onPickMemRef.current(ev, hit)
+            }
+            return
+          }
+          if (selectedMemKey) {
+            selectedMemKey = ''
+            if (typeof onPickMemRef.current === 'function') onPickMemRef.current(ev, null)
+          }
           if (hit && hit.sid && typeof onPickRef.current === 'function') {
             onPickRef.current(hit.sid)
           } else if (hit && hit.wsId && typeof onPickWsRef.current === 'function') {
@@ -6407,6 +6436,10 @@ __cockpitCapture({
           var px = (ev.clientX - rect.left) * dprNow
           var py = (ev.clientY - rect.top) * dprNow
           var hit = findHit(px, py)
+          if (hit && hit.kind === 'mem') {
+            selectedMemKey = hit.key
+            coreVelX = 0; coreVelY = 0
+          }
           if (hit && typeof onContextHitRef.current === 'function') {
             onContextHitRef.current(ev, hit)
           }
@@ -6437,7 +6470,7 @@ __cockpitCapture({
         }
 
         function drawPillTag(x, y, text, accentRgb, active, dpr, alignLeft, fontScale) {
-          if (!text) return
+          if (!text) return null
           var sc = Number(fontScale) || 1
           var uiSc = labelUiScale(dpr, 0.68)
           var fs = Math.max(5.5 * dpr, (active ? 10.5 : 9.5) * sc * uiSc)
@@ -6458,6 +6491,7 @@ __cockpitCapture({
           ctx.fillStyle = (active || sc > 1.15) ? 'rgba(246,252,255,0.98)' : 'rgba(224,242,254,0.88)'
           ctx.textBaseline = 'middle'
           ctx.fillText(text, bx + padX, y + 0.5)
+          return { x: bx, y: by, w: bw, h: bh }
         }
 
         var lastDrawAt = 0
@@ -6486,14 +6520,17 @@ __cockpitCapture({
             camTgt.ox = 0; camTgt.oy = 0; camTgt.zoom = 1; camTgt.tiltX = 0; camTgt.tiltY = 0
             coreMat = matRotX(0.16); coreVelX = 0; coreVelY = 0
             coreManualHold = 0; wsManualHold = 0; toolManualHold = 0
+            selectedMemKey = ''
             saveCam()
           }
           T += dtAnim
           if (mouseIn && !dragMode && hitZones.length) {
             var liveHit = findHit(mousePX, mousePY)
             hoveredKey = liveHit ? liveHit.key : ''
-            canvas.classList.toggle('clickable', !!(liveHit && (liveHit.sid || liveHit.wsId)))
+            canvas.classList.toggle('clickable', !!(liveHit && (liveHit.sid || liveHit.wsId || liveHit.kind === 'mem')))
           }
+          var hoverKindPre = hoveredKey ? hoveredKey.split(':')[0] : ''
+          var memLockedNow = !dragMode && (hoverKindPre === 'mem' || !!selectedMemKey || !!memMenuOpenRef.current)
           hitZones = []
           lastWsArcs = []
 
@@ -6517,7 +6554,10 @@ __cockpitCapture({
           // 从容电影级唤醒曲线：启动 ~4.5s 渐进点亮（0.28），收尾 ~4.8s 缓退（0.25），受动效速度滑块统一调节
           var rampRate = targetEnergy > smoothEnergy ? 0.28 : 0.25
           smoothEnergy += (targetEnergy - smoothEnergy) * Math.min(1, dtAnim * rampRate)
-          vertPhase += dtAnim * (0.52 + smoothEnergy * 0.32)
+          if (!memLockedNow) {
+            vertPhase += dtAnim * (0.52 + smoothEnergy * 0.32)
+            coreWobblePhase += dtAnim * 0.24
+          }
           memFlowPhase += dtAnim * (0.28 + smoothEnergy * 0.18)
           wsWavePhase += dtAnim * (0.85 + smoothEnergy * 0.75)
           fanPhase += dtAnim * (0.24 + smoothEnergy * 0.14)
@@ -6542,9 +6582,11 @@ __cockpitCapture({
           var runBreath = Math.pow(0.5 + 0.5 * runSin, 1.65)
           var breathVal = idleBreath * (1 - smoothEnergy) + runBreath * smoothEnergy
 
-          // 平滑追踪用户拖拽/缩放/3D 旋转目标（提前计算视角矩阵，供下方自动正面朝向引导共用）
-          mouseX += (mouseTX - mouseX) * Math.min(1, dt * 4.5)
-          mouseY += (mouseTY - mouseY) * Math.min(1, dt * 4.5)
+          // 平滑追踪用户拖拽/缩放/3D 旋转目标（悬停/选中记忆节点时冻结鼠标视差与球壳微晃，防止节点飘走）
+          if (!memLockedNow) {
+            mouseX += (mouseTX - mouseX) * Math.min(1, dt * 4.5)
+            mouseY += (mouseTY - mouseY) * Math.min(1, dt * 4.5)
+          }
           var camK = Math.min(1, dt * 9.5)
           camCur.ox += (camTgt.ox - camCur.ox) * camK
           camCur.oy += (camTgt.oy - camCur.oy) * camK
@@ -6569,7 +6611,7 @@ __cockpitCapture({
           lastGeom.cx = cx; lastGeom.cy = cy; lastGeom.R = R; lastGeom.baseR = baseR; lastGeom.zoom = camCur.zoom
           lastGeom.orbRX = orbRX; lastGeom.orbRY = orbRY; lastGeom.orbRZ = orbRZ; lastGeom.fov = fov
           var viewMat = matMul(
-            matRotX(camCur.tiltX + Math.sin(T * 0.24) * 0.035 + mouseY * 0.28),
+            matRotX(camCur.tiltX + Math.sin(coreWobblePhase) * 0.035 + mouseY * 0.28),
             matRotY(camCur.tiltY + mouseX * 0.36)
           )
 
@@ -6664,13 +6706,16 @@ __cockpitCapture({
           var pauseSkill = hoverKind === 'skill' || (mouseIn && !dragMode && hoverKind !== 'mem' && hoverKind !== 'tool' && hoverKind !== 'ws' && hoverKind !== 'chat' && orbHoverR >= 0.48 && orbHoverR <= 0.74)
           var pauseTool = hoverKind === 'tool' || (mouseIn && !dragMode && hoverKind !== 'mem' && hoverKind !== 'ws' && hoverKind !== 'chat' && orbHoverR >= 1.18 && orbHoverR < 1.40)
           var pauseWs = hoverKind === 'ws' || hoverKind === 'chat' || (mouseIn && !dragMode && hoverKind !== 'mem' && hoverKind !== 'tool' && orbHoverR >= 1.46 && orbHoverR <= 2.02)
-          var pauseCore = hoverKind === 'mem' || (mouseIn && !dragMode && !pauseSkill && !pauseTool && !pauseWs && hoverScreenR <= 1.04)
+          var pauseCore = memLockedNow || hoverKind === 'mem' || (mouseIn && !dragMode && !pauseTool && !pauseWs && hoverScreenR <= 1.04)
 
-          // 旋转：dt 增量平滑积分；悬停到哪个部位就仅停止该部位转动，移开后恢复
+          // 旋转：dt 增量平滑积分；悬停/选中记忆节点或球壳时立刻静止球壳（含刹停惯性），移开且未选中后恢复
           if (dragMode === 'spin-core') {
             var holdDecay = Math.exp(-dt * 14)
             coreVelX *= holdDecay
             coreVelY *= holdDecay
+          } else if (memLockedNow) {
+            coreVelX = 0
+            coreVelY = 0
           } else {
             var focusMemNow = !pauseCore && prefAutoFocus && hasActiveMem && (isActive || smoothEnergy > 0.08) && coreManualHold <= 0
             if (focusMemNow) {
@@ -6703,8 +6748,8 @@ __cockpitCapture({
             } else {
               var spinStep = pauseCore ? 0 : (dtAnim * pal.speed * (1 + smoothEnergy * 0.25))
               var inertK = Math.min(1.6, dt * 60)
-              var dInX = coreVelX * inertK
-              var dInY = coreVelY * inertK
+              var dInX = pauseCore ? 0 : (coreVelX * inertK)
+              var dInY = pauseCore ? 0 : (coreVelY * inertK)
               if (Math.abs(dInX) > 0.00005 || Math.abs(dInY) > 0.00005) {
                 coreMat = matOrthonormalize(matMul(matMul(matRotX(dInX), matRotY(dInY + spinStep)), coreMat))
                 var damp = Math.exp(-dt * 4.2)
@@ -6714,6 +6759,9 @@ __cockpitCapture({
                 if (Math.abs(coreVelY) < 0.00015) coreVelY = 0
               } else if (spinStep !== 0) {
                 coreMat = matOrthonormalize(matMul(matRotY(spinStep), coreMat))
+              } else if (pauseCore) {
+                coreVelX *= Math.exp(-dt * 12)
+                coreVelY *= Math.exp(-dt * 12)
               }
             }
           }
@@ -7446,10 +7494,11 @@ __cockpitCapture({
               var mm3 = memList[mi3]
               var mp3 = proj[(mi3 * mStep + 3) % N]
               var mdf3 = clamp((1.15 - mp3.z) / 2.2, 0.22, 1)
-              var mKey3 = 'mem:' + mi3 + ':' + mm3.label
+              var mKey3 = 'mem:' + (mm3.rawPath || mm3.path || mm3.label || mi3)
               var isHovM3 = hoveredKey === mKey3
-              var mRgb = (mm3.active || isHovM3) ? pal.active : pal.mem
-              var mr3 = (mm3.active ? 4.2 : isHovM3 ? 3.9 : 2.6) * mp3.p * (dpr * 0.55)
+              var isSelM3 = selectedMemKey === mKey3
+              var mRgb = (mm3.active || isHovM3 || isSelM3) ? pal.active : pal.mem
+              var mr3 = (isSelM3 ? 4.8 : mm3.active ? 4.2 : isHovM3 ? 3.9 : 2.6) * mp3.p * (dpr * 0.55)
               // 会话运行时：发亮记忆节点向中枢球心持续输送柔波光点流（颜色跟随当前贾维斯主题）
               if (mm3.active && smoothEnergy > 0.06) {
                 var mdx = cx - mp3.x, mdy = cy - mp3.y
@@ -7475,21 +7524,23 @@ __cockpitCapture({
                   }
                 }
               }
-              drawGlowDot(mp3.x, mp3.y, mr3 * 4.0, mRgb, Math.min(1, mdf3 * (mm3.active || isHovM3 ? 0.98 : 0.7) * visMul))
+              drawGlowDot(mp3.x, mp3.y, mr3 * (isSelM3 ? 4.8 : 4.0), mRgb, Math.min(1, mdf3 * (mm3.active || isHovM3 || isSelM3 ? 0.98 : 0.7) * visMul))
               ctx.fillStyle = 'rgba(' + pal.core0 + ',' + Math.min(1, mdf3 * visMul).toFixed(3) + ')'
               ctx.beginPath(); ctx.arc(mp3.x, mp3.y, Math.max(1.35, mr3 * 0.55), 0, TAU); ctx.fill()
-              if (mm3.active) {
-                ctx.strokeStyle = 'rgba(' + pal.hi + ',' + Math.min(1, mdf3 * (0.5 + breathVal * 0.45) * visMul).toFixed(3) + ')'
-                ctx.lineWidth = 1.0 * lwMul * (dpr * 0.55)
-                ctx.beginPath(); ctx.arc(mp3.x, mp3.y, mr3 * (1.65 + breathVal * 0.4), 0, TAU); ctx.stroke()
+              if (mm3.active || isSelM3) {
+                ctx.strokeStyle = 'rgba(' + (isSelM3 ? pal.core0 : pal.hi) + ',' + Math.min(1, (isSelM3 ? 0.95 : mdf3 * (0.5 + breathVal * 0.45)) * visMul).toFixed(3) + ')'
+                ctx.lineWidth = (isSelM3 ? 1.5 : 1.0) * lwMul * (dpr * 0.55)
+                ctx.beginPath(); ctx.arc(mp3.x, mp3.y, mr3 * (isSelM3 ? 2.15 : (1.65 + breathVal * 0.4)), 0, TAU); ctx.stroke()
               }
-              if (mp3.z < 0.35) {
-                hitZones.push({ kind: 'mem', x: mp3.x, y: mp3.y, r: Math.max(15, mr3 * 4.2), sid: '', wsId: '', memPath: mm3.rawPath || mm3.path || '', label: mm3.label || '', key: mKey3 })
+              var memPathVal = mm3.rawPath || mm3.path || ''
+              // 高亮、悬停或选中记忆无论在球壳正背面均保留命中区，杜绝“看得见点不到”
+              if (mp3.z < 0.35 || mm3.active || isHovM3 || isSelM3) {
+                hitZones.push({ kind: 'mem', x: mp3.x, y: mp3.y, r: Math.max(16 * (dpr * 0.55), mr3 * 4.6), sid: '', wsId: '', memPath: memPathVal, label: mm3.label || '', key: mKey3 })
               }
               if (isHovM3) {
-                hoverTagDraw = { x: mp3.x, y: mp3.y, text: '◈ ' + (mm3.label || '记忆'), rgb: mRgb }
-              } else if (prefLabels && mm3.active && activeMemTags.length < 8) {
-                activeMemTags.push({ x: mp3.x, y: mp3.y, z: mp3.z, text: '◈ ' + (mm3.label || '记忆'), rgb: pal.active })
+                hoverTagDraw = { x: mp3.x, y: mp3.y, text: '◈ ' + (mm3.label || '记忆'), rgb: mRgb, memHit: { kind: 'mem', x: mp3.x, y: mp3.y, sid: '', wsId: '', memPath: memPathVal, label: mm3.label || '', key: mKey3 } }
+              } else if (isSelM3 || (prefLabels && mm3.active && activeMemTags.length < 8)) {
+                activeMemTags.push({ x: mp3.x, y: mp3.y, z: mp3.z, text: '◈ ' + (mm3.label || '记忆'), rgb: isSelM3 ? pal.core0 : pal.active, memPath: memPathVal, label: mm3.label || '', key: mKey3 })
               }
             }
             ctx.restore()
@@ -7552,7 +7603,7 @@ __cockpitCapture({
             renderTagSide(rightTags, false)
           }
 
-          // ── H3. 全部已注入/活跃记忆的常驻名称标签（置于前景轨道之上，自动纵向避让防重叠） ──
+          // ── H3. 全部已注入/活跃及选中记忆的常驻名称标签（置于前景轨道之上，自动纵向避让防重叠，并注册顶层胶囊命中区） ──
           if (activeMemTags.length) {
             activeMemTags.sort(function (a, b) { return a.y - b.y })
             var minGapY = 20 * tagUiSc
@@ -7567,7 +7618,10 @@ __cockpitCapture({
                 ctx.lineWidth = Math.max(0.65, 0.8 * tagUiSc * 0.85)
                 ctx.beginPath(); ctx.moveTo(mTag.x, mTag.y); ctx.lineTo(mTag.x + tagLeadOff, drawY); ctx.stroke()
               }
-              drawPillTag(mTag.x, drawY, mTag.text, mTag.rgb, true, dpr)
+              var mBox = drawPillTag(mTag.x, drawY, mTag.text, mTag.rgb, true, dpr)
+              if (mBox && mTag.key) {
+                hitZones.push({ kind: 'mem', x: mTag.x, y: drawY, r: 0, rect: mBox, pad: 4, sid: '', wsId: '', memPath: mTag.memPath || '', label: mTag.label || '', key: mTag.key })
+              }
             }
           }
 
@@ -7594,9 +7648,12 @@ __cockpitCapture({
             }
           }
 
-          // 顶层悬停标签（保证永远浮在最前面不被遮挡）
+          // 顶层悬停标签（保证永远浮在最前面不被遮挡；记忆悬停胶囊同步注册命中区防止移到文字上脱靶）
           if (hoverTagDraw) {
-            drawPillTag(hoverTagDraw.x, hoverTagDraw.y, hoverTagDraw.text, hoverTagDraw.rgb, true, dpr, false, hoverTagDraw.fontScale || 1)
+            var hBox = drawPillTag(hoverTagDraw.x, hoverTagDraw.y, hoverTagDraw.text, hoverTagDraw.rgb, true, dpr, false, hoverTagDraw.fontScale || 1)
+            if (hBox && hoverTagDraw.memHit) {
+              hitZones.push({ kind: 'mem', x: hoverTagDraw.x, y: hoverTagDraw.y, r: 0, rect: hBox, pad: 4, sid: '', wsId: '', memPath: hoverTagDraw.memHit.memPath || '', label: hoverTagDraw.memHit.label || '', key: hoverTagDraw.memHit.key })
+            }
           }
 
           rafId = requestAnimationFrame(draw)
@@ -25177,6 +25234,14 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                         setBrainPickSession('')
                         setBrainPick(wsId)
                       },
+                      memMenuOpen: !!jarvisMemMenu,
+                      onPickMemory: function (ev, hit) {
+                        if (!hit) {
+                          setJarvisMemMenu(null)
+                          return
+                        }
+                        openJarvisMemoryMenu(ev, hit)
+                      },
                       onContextHit: function (ev, hit) {
                         if (!hit) return
                         if (hit.kind === 'chat' && hit.sid) {
@@ -28831,7 +28896,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           console.error('[dsh-my-taskboard] 侧栏会话树注册失败', error)
         }
 
-        /* DSH 设置页（settings.plugins.tab）：提供「中枢工作台」标签页，配置中枢根工作目录与最外圈开关。 */
+        /* DSH 设置页（settings.section）：提供「中枢工作台」设置页，配置中枢根工作目录、最外圈开关与内置记忆插件启停。 */
         function CockpitSettingsTab() {
           var _stRoot = useState('')
           var rootVal = _stRoot[0], setRootVal = _stRoot[1]
@@ -28841,12 +28906,21 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           var msg = _stMsg[0], setMsg = _stMsg[1]
           var _stOthers = useState(cockpitLoadShowOthers)
           var showOthers = _stOthers[0], setShowOthers = _stOthers[1]
+          var _stMemEnabled = useState(true)
+          var memoryEnabled = _stMemEnabled[0], setMemoryEnabled = _stMemEnabled[1]
+          var _stMemBusy = useState(false)
+          var memoryBusy = _stMemBusy[0], setMemoryBusy = _stMemBusy[1]
+          var _stMemMsg = useState('')
+          var memoryMsg = _stMemMsg[0], setMemoryMsg = _stMemMsg[1]
 
           useEffect(function () {
             fetch('/dsh-agent-cockpit/api/v1/config', { cache: 'no-store' })
               .then(function (r) { return r && r.ok ? r.json().catch(function () { return null }) : null })
               .then(function (data) {
-                if (data && data.ok) setRootVal(data.rootDir ? String(data.rootDir) : '')
+                if (data && data.ok) {
+                  setRootVal(data.rootDir ? String(data.rootDir) : '')
+                  if (typeof data.memoryEnabled === 'boolean') setMemoryEnabled(data.memoryEnabled)
+                }
               })
               .catch(function () { /* ignore */ })
           }, [])
@@ -28898,6 +28972,37 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
             try { window.dispatchEvent(new CustomEvent('dsh-agent-cockpit:settings-change', { detail: { showOthers: next } })) } catch (e) { /* ignore */ }
           }
 
+          function onToggleMemory() {
+            if (memoryBusy) return
+            var next = !memoryEnabled
+            setMemoryBusy(true)
+            setMemoryMsg('')
+            fetch('/dsh-agent-cockpit/api/v1/config', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ memoryEnabled: next })
+            })
+              .then(function (r) { return r && r.ok ? r.json().catch(function () { return null }) : null })
+              .then(function (data) {
+                if (!data || !data.ok) {
+                  setMemoryMsg('保存失败：' + ((data && data.error) || '配置接口不可用'))
+                  return
+                }
+                var savedEnabled = data.memoryEnabled !== false
+                setMemoryEnabled(savedEnabled)
+                try { window.dispatchEvent(new CustomEvent('dsh-agent-cockpit:settings-change', { detail: { memoryEnabled: savedEnabled } })) } catch (e) { /* ignore */ }
+                if (data.liveError) {
+                  setMemoryMsg((savedEnabled ? '已保存启用配置' : '已保存停用配置') + '，实时切换受阻（' + data.liveError + '），重启一次 DSH 后生效。')
+                } else if (!savedEnabled) {
+                  setMemoryMsg('已停用内置记忆插件（记忆注入、memory 工具与会话记忆页已卸载）。如已安装其他记忆插件，建议重启一次 DSH 让原插件完整接管。')
+                } else {
+                  setMemoryMsg('已重新启用内置记忆插件。')
+                }
+              })
+              .catch(function (err) { setMemoryMsg('保存失败：' + ((err && err.message) || err)) })
+              .finally(function () { setMemoryBusy(false) })
+          }
+
           return h('div', { style: { padding: '16px 20px', maxWidth: '640px', display: 'flex', flexDirection: 'column', gap: '16px' } },
             h('div', null,
               h('h3', { style: { margin: '0 0 6px', fontSize: '15px', fontWeight: 600 } }, '中枢根工作目录'),
@@ -28934,7 +29039,28 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                 'aria-pressed': showOthers ? 'true' : 'false',
                 style: { padding: '6px 14px', borderRadius: '6px', cursor: 'pointer', minWidth: '72px' },
                 onClick: onToggleOthers
-              }, showOthers ? '已显示' : '已隐藏')))
+              }, showOthers ? '已显示' : '已隐藏')),
+            h('div', { style: { borderTop: '1px solid var(--border, rgba(128,128,128,0.2))', paddingTop: '14px', display: 'flex', flexDirection: 'column', gap: '8px' } },
+              h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' } },
+                h('div', null,
+                  h('div', { style: { fontSize: '14px', fontWeight: 600 } }, '内置记忆插件'),
+                  h('div', { style: { fontSize: '12px', opacity: 0.72, marginTop: '2px', lineHeight: 1.5 } },
+                    '控制内置分层记忆注入、memory 工具与会话记忆页。如果你已在 DSH 安装其他记忆插件（如原版 dsh-memory-evolve 等），可在此单独停用，不影响中枢调度、脑图工作台与作用域技能。')),
+                h('button', {
+                  type: 'button',
+                  disabled: memoryBusy,
+                  'aria-pressed': memoryEnabled ? 'true' : 'false',
+                  style: {
+                    padding: '6px 14px',
+                    borderRadius: '6px',
+                    cursor: memoryBusy ? 'wait' : 'pointer',
+                    minWidth: '80px',
+                    fontWeight: 600,
+                    opacity: memoryBusy ? 0.6 : 1
+                  },
+                  onClick: onToggleMemory
+                }, memoryBusy ? '处理中…' : (memoryEnabled ? '已启用' : '已停用'))),
+              memoryMsg ? h('div', { style: { fontSize: '12px', opacity: 0.85, lineHeight: 1.5 } }, memoryMsg) : null))
         }
 
         /* DSH 设置页（settings.section）：DSH v0.2.2-rc.3 起已移除 settings.plugins.tab，
@@ -28986,7 +29112,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
     })()
 
     ;(function () {
-__cockpitCapture({ id: "dsh-personal-memory", factory: (require) => {
+__cockpitCapture("memory", { id: "dsh-personal-memory", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 "use strict";
 var __defProp = Object.defineProperty;
@@ -34976,12 +35102,12 @@ return module.exports; } });
 
     var __mods = __captured.map(function (def) {
       try {
-        return { id: def.id, mod: def.factory(require) || {} }
+        return { kind: def.kind, id: def.id, mod: def.factory(require) || {} }
       } catch (err) {
         if (typeof console !== 'undefined' && console.error) {
           console.error('[dsh-agent-cockpit] 子客户端初始化失败:', def.id, err)
         }
-        return { id: def.id, mod: {} }
+        return { kind: def.kind, id: def.id, mod: {} }
       }
     })
 
@@ -34999,24 +35125,133 @@ return module.exports; } });
       if (m.zh && typeof m.zh === 'object') Object.assign(__zh, m.zh)
     })
 
+    function __createScopedClientCtx(parentCtx) {
+      var disposers = []
+      var disposed = false
+      var scoped = Object.create(parentCtx || null)
+      scoped.effect = function (fn, label) {
+        if (disposed) return function () {}
+        var d
+        try {
+          d = parentCtx && typeof parentCtx.effect === 'function' ? parentCtx.effect(fn, label) : fn()
+        } catch (err) {
+          if (typeof console !== 'undefined' && console.error) {
+            console.error('[dsh-agent-cockpit] 子客户端 effect 注册失败:', label, err)
+          }
+          return function () {}
+        }
+        if (typeof d === 'function') disposers.push(d)
+        return function () {
+          var idx = disposers.indexOf(d)
+          if (idx >= 0) disposers.splice(idx, 1)
+          if (typeof d === 'function') {
+            try { d() } catch (e) { /* ignore */ }
+          }
+        }
+      }
+      return {
+        ctx: scoped,
+        dispose: function () {
+          if (disposed) return
+          disposed = true
+          while (disposers.length > 0) {
+            var d = disposers.pop()
+            try { d() } catch (e) { /* ignore */ }
+          }
+        }
+      }
+    }
+
     return {
       inject: __inject,
       en: __en,
       zh: __zh,
       apply: function (ctx) {
         var args = Array.prototype.slice.call(arguments)
+        var memoryEntries = []
         __mods.forEach(function (entry) {
           var m = entry.mod
-          if (typeof m.apply === 'function') {
-            try {
-              m.apply.apply(m, args)
-            } catch (err) {
-              if (typeof console !== 'undefined' && console.error) {
-                console.error('[dsh-agent-cockpit] 子客户端 apply 失败:', entry.id, err)
-              }
+          if (typeof m.apply !== 'function') return
+          if (entry.kind === 'memory') {
+            memoryEntries.push(entry)
+            return
+          }
+          try {
+            m.apply.apply(m, args)
+          } catch (err) {
+            if (typeof console !== 'undefined' && console.error) {
+              console.error('[dsh-agent-cockpit] 子客户端 apply 失败:', entry.id, err)
             }
           }
         })
+
+        if (memoryEntries.length === 0) return
+
+        var memoryScope = null
+        var tornDown = false
+
+        function mountMemoryClient() {
+          if (tornDown || memoryScope) return
+          memoryScope = __createScopedClientCtx(ctx)
+          var subArgs = [memoryScope.ctx].concat(args.slice(1))
+          memoryEntries.forEach(function (entry) {
+            try {
+              entry.mod.apply.apply(entry.mod, subArgs)
+            } catch (err) {
+              if (typeof console !== 'undefined' && console.error) {
+                console.error('[dsh-agent-cockpit] 内置记忆子客户端 apply 失败:', entry.id, err)
+              }
+            }
+          })
+        }
+
+        function unmountMemoryClient() {
+          if (!memoryScope) return
+          var s = memoryScope
+          memoryScope = null
+          s.dispose()
+        }
+
+        function onCockpitSettingsChange(ev) {
+          var detail = ev && ev.detail
+          if (!detail || typeof detail.memoryEnabled !== 'boolean') return
+          if (detail.memoryEnabled) mountMemoryClient()
+          else unmountMemoryClient()
+        }
+
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+          window.addEventListener('dsh-agent-cockpit:settings-change', onCockpitSettingsChange)
+        }
+
+        if (ctx && typeof ctx.effect === 'function') {
+          ctx.effect(function () {
+            return function () {
+              tornDown = true
+              unmountMemoryClient()
+              if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+                window.removeEventListener('dsh-agent-cockpit:settings-change', onCockpitSettingsChange)
+              }
+            }
+          }, 'dsh-agent-cockpit: memory client lifecycle')
+        }
+
+        if (typeof fetch === 'function') {
+          fetch('/dsh-agent-cockpit/api/v1/config', { cache: 'no-store' })
+            .then(function (r) { return r && r.ok ? r.json().catch(function () { return null }) : null })
+            .then(function (data) {
+              if (tornDown) return
+              if (data && data.memoryEnabled === false) {
+                unmountMemoryClient()
+                return
+              }
+              mountMemoryClient()
+            })
+            .catch(function () {
+              if (!tornDown) mountMemoryClient()
+            })
+        } else {
+          mountMemoryClient()
+        }
       }
     }
   }

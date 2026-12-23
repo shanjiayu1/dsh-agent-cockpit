@@ -25,6 +25,90 @@ export function apply(ctx, rawConfig = {}) {
   const logger = (ctx && ctx.logger) || console
   const webServer = (typeof ctx.get === 'function' ? ctx.get('webServer') : undefined) || ctx.webServer
   const dshHome = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
+  const cfg = rawConfig && typeof rawConfig === 'object' ? rawConfig : {}
+  const cockpitCfg = readCockpitConfig(dshHome)
+
+  /* ── 内置记忆子模块独立托管：支持启动时跳过挂载、运行中即时卸载/重挂 ──
+   * 让已在 DSH 里装了其他记忆插件的新用户可在「设置 → 中枢工作台」一键停用，
+   * 释放 systemPrompt / memory 工具 / /memory-evolve/* 路由与命令。 */
+  let memoryDisposer = null
+  function mountScopedMemory() {
+    if (typeof ctx.plugin === 'function') {
+      const fork = ctx.plugin(
+        {
+          name: 'dsh-agent-cockpit:memory',
+          inject: memoryInject || [],
+          apply(subCtx, subCfg) {
+            applyMemory(subCtx, subCfg)
+          },
+        },
+        cfg.memory || {},
+      )
+      return () => {
+        if (fork && typeof fork.dispose === 'function') fork.dispose()
+      }
+    }
+    const disposers = []
+    let disposed = false
+    const scopedCtx = Object.create(ctx)
+    scopedCtx.effect = function (fn, label) {
+      if (disposed) return () => {}
+      const d = typeof ctx.effect === 'function' ? ctx.effect(fn, label) : fn()
+      if (typeof d === 'function') disposers.push(d)
+      return () => {
+        const idx = disposers.indexOf(d)
+        if (idx >= 0) disposers.splice(idx, 1)
+        if (typeof d === 'function') d()
+      }
+    }
+    applyMemory(scopedCtx, cfg.memory || {})
+    return () => {
+      if (disposed) return
+      disposed = true
+      while (disposers.length > 0) {
+        const d = disposers.pop()
+        try { d() } catch { /* 忽略单项清理异常 */ }
+      }
+    }
+  }
+
+  function syncMemoryModule(desiredEnabled) {
+    const enabled = desiredEnabled !== false
+    if (!enabled) {
+      if (memoryDisposer) {
+        const d = memoryDisposer
+        memoryDisposer = null
+        try {
+          d()
+          logger.info?.('[dsh-agent-cockpit] 已停用内置记忆子模块')
+        } catch (error) {
+          logger.warn?.(`[dsh-agent-cockpit] 卸载内置记忆子模块失败：${String((error && error.message) || error)}`)
+          throw error
+        }
+      }
+      return true
+    }
+    if (memoryDisposer) return true
+    try {
+      memoryDisposer = mountScopedMemory()
+      logger.info?.('[dsh-agent-cockpit] 已启用内置记忆子模块')
+      return true
+    } catch (error) {
+      memoryDisposer = null
+      logger.warn?.(`[dsh-agent-cockpit] 子模块 memory 挂载失败：${String((error && error.message) || error)}`)
+      throw error
+    }
+  }
+
+  if (typeof ctx.effect === 'function') {
+    ctx.effect(() => () => {
+      if (memoryDisposer) {
+        const d = memoryDisposer
+        memoryDisposer = null
+        try { d() } catch { /* ignore */ }
+      }
+    }, 'dsh-agent-cockpit: memory lifecycle')
+  }
 
   // 1. cockpit 私有配置与工具目录接口（config.json + /tools 宿主实时工具清单）
   if (webServer && typeof webServer.register === 'function') {
@@ -42,6 +126,12 @@ export function apply(ctx, rawConfig = {}) {
         const toolsSvc = (typeof ctx.get === 'function' ? ctx.get('tools') : undefined) || ctx.tools
         const agentsSvc = (typeof ctx.get === 'function' ? ctx.get('agents') : undefined) || ctx.agents
         return collectHostTools({ toolsSvc, agentsSvc, dshHome })
+      },
+      onConfigChange: (saved, patch) => {
+        if (patch && Object.prototype.hasOwnProperty.call(patch, 'memoryEnabled')) {
+          return syncMemoryModule(saved.memoryEnabled !== false)
+        }
+        return true
       },
     })
     const route = {
@@ -64,9 +154,7 @@ export function apply(ctx, rawConfig = {}) {
     logger.warn?.('[dsh-agent-cockpit] webServer 不可用，配置接口未挂载')
   }
 
-  // 2. 四子模块按原契约挂载（单模块失败只记录警告，不拖垮其它模块）
-  const cfg = rawConfig && typeof rawConfig === 'object' ? rawConfig : {}
-  const cockpitCfg = readCockpitConfig(dshHome)
+  // 2. 四子模块按原契约挂载（单模块失败只记录警告，不拖垮其它模块；memory 受 memoryEnabled 控制）
   const hubCfg = Object.assign({}, cfg.hub || cfg)
   if (!hubCfg.memoryLinkVault && cockpitCfg.memoryLinkVault) {
     hubCfg.memoryLinkVault = cockpitCfg.memoryLinkVault
@@ -74,7 +162,6 @@ export function apply(ctx, rawConfig = {}) {
   const modules = [
     ['hub', () => applyHub(ctx, hubCfg)],
     ['board', () => applyBoard(ctx, cfg.board || {})],
-    ['memory', () => applyMemory(ctx, cfg.memory || {})],
     ['skills', () => applySkills(ctx, cfg.skills || {})],
   ]
 
@@ -84,5 +171,15 @@ export function apply(ctx, rawConfig = {}) {
     } catch (error) {
       logger.warn?.(`[dsh-agent-cockpit] 子模块 ${label} 挂载失败：${String((error && error.message) || error)}`)
     }
+  }
+
+  if (cockpitCfg.memoryEnabled !== false) {
+    try {
+      syncMemoryModule(true)
+    } catch {
+      /* 错误已在 syncMemoryModule 中记录警告，不拖垮其它子模块 */
+    }
+  } else {
+    logger.info?.('[dsh-agent-cockpit] 已按配置跳过内置记忆子模块（memoryEnabled=false）')
   }
 }
