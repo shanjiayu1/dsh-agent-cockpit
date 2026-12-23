@@ -12094,6 +12094,12 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
       /* 切换聚焦：传 '' 回到总网（总网是显式选择，刷新后仍停在总网）。 */
       function focusBrainRoot(id) {
         var next = id ? { mode: 'root', root: String(id) } : { mode: 'hub', root: '' }
+        /* 切子脑图 /「其他工作区」（乃至回总网）时，如果中枢还处于「中枢收起」，画面只剩
+         * 一颗中枢球，看起来就像筛选没生效。这里顺手展开中枢，保证切过去能看到内容。 */
+        if (brainCoreCollapsed) {
+          setBrainCoreCollapsed(false)
+          saveBrainCoreCollapsed(false)
+        }
         if (next.mode === brainFocusMode.mode && next.root === (brainFocusMode.root || '')) return
         setBrainFocusMode(next)
         saveBrainFocusMode(next.mode, next.root)
