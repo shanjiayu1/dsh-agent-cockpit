@@ -13,15 +13,15 @@
     "skills",
     "workspace"
   ],
-  "author": "shanjiayu1",
+  "author": "sssjjy",
   "license": "MIT",
-  "homepage": "https://github.com/shanjiayu1/dsh-agent-cockpit#readme",
+  "homepage": "https://github.com/sssjjy/dsh-agent-cockpit#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/shanjiayu1/dsh-agent-cockpit.git"
+    "url": "git+https://github.com/sssjjy/dsh-agent-cockpit.git"
   },
   "bugs": {
-    "url": "https://github.com/shanjiayu1/dsh-agent-cockpit/issues"
+    "url": "https://github.com/sssjjy/dsh-agent-cockpit/issues"
   },
   "icon": "./icon.svg",
   "publishConfig": {
