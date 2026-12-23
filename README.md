@@ -7,24 +7,40 @@
 ## 窗口展示
 
 ### JARVIS 3D 中枢调度控制台（`Ctrl+Shift+J`）
-四层 3D 空间轨道（核内技能环 · 球壳记忆 · 一轨实时工具 · 二轨工作区与对话星点），支持 4 套主题皮肤、透明壁纸联动、运行中工作区实时 `Agent · 模型` 标识，以及记忆节点选中/悬停静止球壳交互：
+四层 3D 空间轨道（核内技能环 · 球壳记忆 · 一轨实时工具 · 二轨工作区与对话星点），支持多任务并发追踪、轨道间实时 `Agent · 模型` 标识、工具/技能/记忆联动点亮，以及记忆节点选中/悬停静止球壳交互：
 
-![JARVIS 3D 中枢调度控制台](./docs/images/jarvis-hud.jpg)
+![JARVIS 3D 中枢调度控制台（多任务实时运行）](./docs/images/jarvis-hud.jpg)
 
-### 脑图工作台视图
-按真实目录树自动排布的多工作区脑图与伴生会话卫星，支持权重扇区排布、子脑图聚焦与拖拽编排：
+支持青蓝 / 粉紫 / 琥珀 / 赤红 4 套主题皮肤、透明壁纸联动与全量工作区/会话标签展示：
 
-![脑图工作台视图](./docs/images/brain-map.jpg)
+![JARVIS 3D 青蓝主题全量视图](./docs/images/jarvis-hud-blue.jpg)
 
 ### 工作台协同分栏视图
-子脑图聚焦 + 会话详情 + 完整回复详情 + 底部快捷追问（支持原生 DSH 与 ACP 模型/强度切换）：
+会话详情（修改节点时间线）+ JARVIS 3D 实时调度 + 底部快捷追问（支持原生 DSH / ACP 模型与推理强度切换）+ 右侧实时执行过程与回复详情：
 
 ![工作台协同分栏视图](./docs/images/workbench-split.jpg)
 
-### 记忆表层星轨图谱
-以中枢全局记忆为核心，串联母/子工作区与全部项目 KEY 记忆节点（配合可选插件 `dsh-obsidian-panel`）：
+### 脑图工作台与记忆表层星轨图谱
+按真实目录树自动排布的多工作区脑图与伴生会话卫星，以及以中枢全局记忆为核心的记忆表层星轨图谱（配合可选插件 `dsh-obsidian-panel`）：
 
-![记忆表层星轨图谱](./docs/images/memory-star-graph.jpg)
+| 脑图工作台视图 | 记忆表层星轨图谱 |
+| :---: | :---: |
+| ![脑图工作台视图](./docs/images/brain-map.jpg) | ![记忆表层星轨图谱](./docs/images/memory-star-graph.jpg) |
+
+### 核心功能窗口
+覆盖从任务创建、外部消息落卡确认、定时与已执行任务管理，到 AI 记忆提炼审核与会话节点回溯的完整工作流：
+
+| 新建任务框（多 Agent / 立刻或定时 / 附件） | 落卡确认窗（入站归口 / 追加会话 / 自定义） |
+| :---: | :---: |
+| ![新建任务框](./docs/images/panel-new-task.png) | ![落卡确认窗](./docs/images/panel-drop-confirm.png) |
+
+| 待执行 / 定时任务队列 | 已执行任务总览 |
+| :---: | :---: |
+| ![待执行任务](./docs/images/panel-pending-tasks.png) | ![已执行任务](./docs/images/panel-exec-tasks.png) |
+
+| 待确认记忆审核（KEY 记忆建议） | 会话详情（修改节点时间线） |
+| :---: | :---: |
+| ![待确认记忆](./docs/images/panel-pending-memory.png) | ![会话详情](./docs/images/panel-session-detail.jpg) |
 
 ---
 
