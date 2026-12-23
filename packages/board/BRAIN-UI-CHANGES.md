@@ -1,9 +1,9 @@
 # 大脑页面 UI 更新 · 0.34.0
 
-## 1.0.74 贾维斯「记忆点」改由中枢 KEY 记忆驱动（不再依赖 Obsidian 插件）
+## 1.0.75 回撤 1.0.74：贾维斯记忆点恢复 Obsidian 图谱来源；只在点开记忆图谱时提示装 dsh-obsidian-panel
 
-- 贾维斯轨道上的记忆点主数据源改成中枢的已确认 KEY 记忆：逐工作区 `GET /experience/key/<workspaceId>`，每条 KEY 条目一个记忆点（label 取 `[summary:…]`，没有就用去掉 `[id:…]` `[日期]` 的正文首行；owners 含工作区标题，运行中会点亮该工作区的记忆点）。
-- Obsidian `/obsidian/api` 图谱降为「中枢也没有 KEY 数据」时的兜底；新用户不装 `dsh-obsidian-panel` 也能看到贾维斯记忆点。
+- 回撤 1.0.74「贾维斯记忆点改由中枢 KEY 记忆驱动」：`jarvisMemItems` 重新只从 `/obsidian/api` 图谱取（删掉 `jarvisKeyMemoryItems` 与 hub 逐工作区拉取，删 `test/jarvis-memory-hub-source.mjs`），恢复 1.0.73 的行为。
+- 保留 1.0.73 的提示：只有用户点「记忆图谱」时才提示「记忆图谱需要安装并启用 Obsidian 笔记面板（dsh-obsidian-panel）插件」——其它地方不弹。
 
 ## 1.0.73 记忆图谱接口缺失时给可读提示（新用户没装 Obsidian 插件）
 
