@@ -7682,6 +7682,7 @@ __cockpitCapture("board", {
       onOpenRef.current = props.onOpenObsidian
       var rawState = useState(null), rawData = rawState[0], setRawData = rawState[1]
       var errState = useState(''), errText = errState[0], setErrText = errState[1]
+      var errKindState = useState(''), errKind = errKindState[0], setErrKind = errKindState[1]
       var loadingState = useState(true), loading = loadingState[0], setLoading = loadingState[1]
       var styleState = useState(function () {
         return Object.assign({ textOpacity: 1, nodeScale: 1, linkWidth: 1, showOrbits: true, showKeys: true, orbitCompactness: 1, edgeOpacity: 1 }, mgLoadLS('dtb-memgraph-style', {}))
@@ -7698,24 +7699,48 @@ __cockpitCapture("board", {
       var filterQueryState = useState(''), filterQuery = filterQueryState[0], setFilterQuery = filterQueryState[1]
 
       function fetchGraphData() {
-        setLoading(true); setErrText('')
+        setLoading(true); setErrText(''); setErrKind('')
+        function makeMissingPluginErr() {
+          var e = new Error('未检测到「Obsidian 笔记面板（dsh-obsidian-panel）」插件')
+          e.kind = 'missing-plugin'
+          return e
+        }
         fetch('/obsidian/api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'graph' }) })
           .then(function (r) {
-            /* 记忆图谱的数据接口由 dsh-obsidian-panel 插件提供。全新用户没装它时
-             * 这里是 404 空响应，直接 r.json() 会抛「Unexpected end of JSON input」——
-             * 换成能看懂的一句话（顺带说清楚装什么插件）。 */
-            if (r.status === 404 || r.status === 501) {
-              throw new Error('记忆图谱需要安装并启用「Obsidian 笔记面板（dsh-obsidian-panel）」插件（当前没有它的接口）')
+            /* 记忆图谱的数据接口由可选插件 dsh-obsidian-panel 提供。
+             * 未安装/未启用时宿主可能返回 404 / 405 / 501，或由静态 SPA 回退返回 200 HTML——
+             * 统一识别为缺少插件并给出明确安装引导，绝不抛生硬的 JSON/HTTP 报错。 */
+            if (!r || r.status === 404 || r.status === 405 || r.status === 501) {
+              throw makeMissingPluginErr()
             }
-            if (!r.ok) throw new Error('记忆图谱接口出错（HTTP ' + r.status + '）')
+            var ct = (r.headers && typeof r.headers.get === 'function' ? String(r.headers.get('content-type') || '') : '').toLowerCase()
+            if (ct.indexOf('text/html') >= 0) {
+              throw makeMissingPluginErr()
+            }
+            if (!r.ok) {
+              var httpErr = new Error('记忆图谱接口暂时不可用（HTTP ' + r.status + '）')
+              httpErr.kind = 'error'
+              throw httpErr
+            }
             return r.text().then(function (text) {
-              if (!text) throw new Error('记忆图谱接口没有返回数据（可能是 Obsidian 笔记面板插件未启用）')
-              try { return JSON.parse(text) } catch (error) { throw new Error('记忆图谱接口返回的不是有效 JSON（HTTP ' + r.status + '）') }
+              var trimmed = String(text || '').trim()
+              if (!trimmed || trimmed.charAt(0) === '<') {
+                throw makeMissingPluginErr()
+              }
+              try {
+                return JSON.parse(trimmed)
+              } catch (error) {
+                throw makeMissingPluginErr()
+              }
             })
           })
           .then(function (data) {
             setLoading(false)
-            if (!data || data.ok !== true) throw new Error((data && data.error) || '加载失败')
+            if (!data || data.ok !== true) {
+              var apiErr = new Error((data && data.error) || '记忆图谱暂未就绪，请检查 Obsidian 笔记面板的仓库配置')
+              apiErr.kind = 'config'
+              throw apiErr
+            }
             var keep = {}, nodes = [], links = []
             var rawNodes = Array.isArray(data.nodes) ? data.nodes : [], rawLinks = Array.isArray(data.links) ? data.links : []
             for (var i = 0; i < rawNodes.length; i++) if (mgIsDshNode(rawNodes[i])) { keep[rawNodes[i].path] = 1; nodes.push(rawNodes[i]) }
@@ -7724,6 +7749,8 @@ __cockpitCapture("board", {
           })
           .catch(function (err) {
             setLoading(false)
+            var kind = (err && err.kind) || 'error'
+            setErrKind(kind)
             setErrText(String((err && err.message) || err || '无法加载记忆图谱'))
           })
       }
@@ -8024,8 +8051,51 @@ __cockpitCapture("board", {
           h('button', { type: 'button', className: 'dtb-memgraph-btn', title: '缩小', onClick: function () { zoomBy(0.8) } }, '\u2212'),
           h('button', { type: 'button', className: 'dtb-memgraph-btn dtb-memgraph-zoom-btn', title: '点击重置视图', onClick: resetView }, zoomPct + '%'),
           h('button', { type: 'button', className: 'dtb-memgraph-btn', title: '刷新图谱数据', onClick: fetchGraphData }, '\u27F3')
-        ) : h('div', { className: 'dtb-memgraph-empty' },
-          loading ? '正在加载记忆星轨图谱…' : (errText || view.emptyReason || '暂无 DSH 记忆图谱数据（请确认 dsh-obsidian-panel 已启用）')),
+        ) : h('div', { className: 'dtb-memgraph-empty', style: errText ? { opacity: 1, padding: '20px' } : undefined },
+          loading
+            ? '正在加载记忆星轨图谱…'
+            : (errText
+                ? h('div', {
+                    style: {
+                      maxWidth: '460px',
+                      padding: '18px 20px',
+                      borderRadius: '12px',
+                      background: 'rgba(12, 20, 34, 0.88)',
+                      border: '1px solid rgba(251, 191, 36, 0.42)',
+                      boxShadow: '0 10px 30px rgba(0,0,0,0.32)',
+                      color: '#f1f5f9',
+                      textAlign: 'left',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '10px'
+                    }
+                  },
+                    h('div', { style: { fontSize: '14px', fontWeight: 700, color: '#fcd34d' } },
+                      errKind === 'missing-plugin'
+                        ? '需要安装 Obsidian 笔记面板插件（dsh-obsidian-panel）'
+                        : '记忆星轨图谱暂时无法加载'),
+                    h('div', { style: { fontSize: '12.5px', lineHeight: 1.65, color: 'rgba(226, 232, 240, 0.92)' } },
+                      errKind === 'missing-plugin'
+                        ? '记忆星轨图谱依赖可选插件 dsh-obsidian-panel 提供图谱数据与笔记定位；未安装时不影响工作区脑图、JARVIS 3D 与本地分层记忆的正常使用。'
+                        : errText),
+                    errKind === 'missing-plugin'
+                      ? h('div', { style: { fontSize: '12px', lineHeight: 1.6, color: 'rgba(148, 163, 184, 0.95)' } },
+                          '如需使用：请在 DSH「设置 → 插件管理」中安装并启用 dsh-obsidian-panel，配置好 Obsidian 仓库后点击下方「重新检测」。')
+                      : null,
+                    h('div', { style: { display: 'flex', gap: '8px', marginTop: '4px' } },
+                      props.onClose
+                        ? h('button', {
+                            type: 'button',
+                            className: 'dtb-memgraph-hud-btn primary',
+                            onClick: function () { props.onClose() }
+                          }, '返回工作区脑图')
+                        : null,
+                      h('button', {
+                        type: 'button',
+                        className: 'dtb-memgraph-hud-btn',
+                        onClick: fetchGraphData
+                      }, '重新检测')))
+                : (view.emptyReason || '暂无 DSH 记忆图谱数据（请确认已在 dsh-obsidian-panel 配置 Obsidian 仓库）'))),
         rawData && rawData.nodes.length && panelOpen
           ? h('div', { className: 'dtb-memgraph-panel' },
               h('div', { className: 'dtb-memgraph-panel-head' },
@@ -15453,9 +15523,14 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
         }, 900)
         // 刷新可用技能列表供第一排工具轨道展示
         try { if (!SKILL_INDEX.available || !SKILL_INDEX.available.length) refreshSkillCandidates() } catch (e) { /* 忽略 */ }
-          // 拉取全部已创建 KEY 记忆（严格按 dsh-key 标签过滤，剔除工作区/中枢节点，不做 36 人为截断）
+        // 拉取全部已创建 KEY 记忆（严格按 dsh-key 标签过滤，剔除工作区/中枢节点）
         fetch('/obsidian/api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'graph' }) })
-          .then(function (r) { return r.json() })
+          .then(function (r) {
+            if (!r || !r.ok) return null
+            var ct = (r.headers && typeof r.headers.get === 'function' ? String(r.headers.get('content-type') || '') : '').toLowerCase()
+            if (ct.indexOf('text/html') >= 0) return null
+            return r.json()
+          })
           .catch(function () { return null })
           .then(function (gData) {
             if (!alive) return
@@ -18532,16 +18607,16 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
         }, h('form', {
           className: 'dtb-brain-rename',
           style: { width: 'min(480px, 92vw)', maxWidth: '480px' },
-          role: 'dialog', 'aria-modal': true, 'aria-label': '新建子工作区',
+          role: 'dialog', 'aria-modal': true, 'aria-label': pending.isRootCreate ? '新建工作区' : '新建子工作区',
           onSubmit: function (event) {
             event.preventDefault(); event.stopPropagation()
             submitChildWorkspaceByName()
           }
         },
-          h('strong', {}, '在「' + pending.parentTitle + '」下新建子工作区'),
+          h('strong', {}, pending.isRootCreate ? '在中枢下新建工作区' : ('在「' + pending.parentTitle + '」下新建子工作区')),
           h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginTop: '4px' } },
             h('div', { className: 'dtb-brain-side-path', style: { flex: 1, margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, title: browseDir },
-              '当前目录：' + (browseDir || '（未定位母目录）')),
+              '当前目录：' + (browseDir || (pending.isRootCreate ? '（未设置中枢根目录）' : '（未定位母目录）'))),
             canReturnParent
               ? h('button', {
                   type: 'button',
@@ -18549,7 +18624,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                   style: { padding: '2px 8px', fontSize: '12px', flexShrink: 0 },
                   disabled: pending.busy,
                   onClick: function () { loadChildWorkspaceFolders(pending.parentPath) }
-                }, '回母目录')
+                }, pending.isRootCreate ? '回根目录' : '回母目录')
               : null),
           h('div', { style: { marginTop: '10px', fontSize: '12px', fontWeight: 600, opacity: 0.8 } },
             '已有子文件夹' + (pending.loadingFolders ? '（加载中…）' : ('（' + folders.length + ' 个）'))),
@@ -18652,6 +18727,14 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
             }, pending.busy ? '处理中…' : '新建并添加')),
           pending.error ? h('div', { className: 'dtb-brain-rename-error', role: 'alert' }, pending.error) : null,
           h('div', { className: 'dtb-brain-rename-actions' },
+            pending.isRootCreate
+              ? h('button', {
+                  className: 'dtb-btn',
+                  type: 'button',
+                  disabled: pending.busy,
+                  onClick: function () { setChildWsCreatePending(null); createWorkspaceFromDisk() }
+                }, '选择其他文件夹…')
+              : null,
             h('button', { className: 'dtb-btn', type: 'button', disabled: pending.busy, onClick: cancel }, '关闭')
           )
         ))
@@ -19101,7 +19184,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
             if (next !== prev) try { localStorage.setItem(BRAIN_ARCHIVES_KEY, JSON.stringify(next)) } catch (error) { /* in-memory visibility still updates */ }
             return next
           })
-          rememberWorkspaceParent(ws.workspaceId, parentId)
+          if (parentId) rememberWorkspaceParent(ws.workspaceId, parentId)
           pickWorkspace(ws.workspaceId)
           return hubFetch('/projects', {
             method: 'POST',
@@ -19126,13 +19209,13 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                   (cand.nativeIds || []).indexOf(ws.workspaceId) >= 0) { node = cand; break }
             }
             if (!node) {
-              setNotice('已新建子工作区，但中枢尚未接管，层级未写入（可稍后在画布上拖动调整）')
+              setNotice(parentId ? '已新建子工作区，但中枢尚未接管，层级未写入（可稍后在画布上拖动调整）' : '已新建工作区')
               return null
             }
-            rememberWorkspaceParent(node.workspaceId, parentId)
+            if (parentId) rememberWorkspaceParent(node.workspaceId, parentId)
             if ((node.parentWorkspaceId || '') === (parentId || '')) {
               loadSkills()
-              setNotice('已新建子工作区并挂到当前工作区下')
+              setNotice(parentId ? '已新建子工作区并挂到当前工作区下' : '已新建工作区')
               return null
             }
             return hubFetch('/workspaces/' + encodeURIComponent(node.workspaceId) + '/parent', {
@@ -19141,7 +19224,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
             }).then(function (result) {
               setWorkspaceRegistryState(result)
               loadSkills()
-              setNotice('已新建子工作区并挂到当前工作区下')
+              setNotice(parentId ? '已新建子工作区并挂到当前工作区下' : '已新建工作区')
               setInterval(function () { refreshWorkspaceRegistry().catch(function () {}) }, 1200)
             }, function (error) {
               setNotice('工作区已建好，但层级未写入中枢：' +
@@ -19151,7 +19234,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           })
         }).catch(function (error) {
           setCreatingWs(false)
-          setNotice('新建子工作区失败：' + ((error && error.message) || error))
+          setNotice((parentId ? '新建子工作区失败：' : '新建工作区失败：') + ((error && error.message) || error))
           return null
         })
       }
@@ -19231,6 +19314,29 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           .catch(function (err) {
             setChildWsCreatePending(function (prev) { return prev ? Object.assign({}, prev, { busy: false, error: (err && err.message) || '创建子文件夹失败' }) : prev })
           })
+      }
+
+      /* 在中枢根目录下新建一级工作区：已设 rootDir 时用工作台内目录弹窗（支持直接命名新建或挑选已有文件夹，也可切系统目录选择器）；未设 rootDir 时直接弹系统文件夹选择器。 */
+      function createRootWorkspace() {
+        var rootPath = String(cockpitRootDir || '').trim()
+        if (!rootPath) {
+          createWorkspaceFromDisk()
+          return
+        }
+        setChildWsCreatePending({
+          isRootCreate: true,
+          parentId: '',
+          parentTitle: '中枢',
+          parentPath: rootPath,
+          browseDir: rootPath,
+          folders: [],
+          loadingFolders: true,
+          filter: '',
+          folderName: '',
+          busy: false,
+          error: ''
+        })
+        loadChildWorkspaceFolders(rootPath)
       }
 
       /* 在工作区下新建子工作区：不弹系统文件选择器，直接在工作台内列出母目录子文件夹并支持命名新建。 */
@@ -20557,7 +20663,13 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           onPointerDown: stopEvent,
           onContextMenu: function (event) { event.preventDefault(); event.stopPropagation() }
         },
-          h('div', { className: 'dtb-menu-label' }, '整张图'),
+          h('div', { className: 'dtb-menu-label' }, '中枢'),
+          h('button', {
+            className: 'dtb-menu-item',
+            title: cockpitRootDir ? ('在中枢根目录（' + cockpitRootDir + '）下新建或添加工作区') : '选择本地文件夹新建工作区',
+            onClick: function () { setBrainCoreMenu(null); createRootWorkspace() }
+          }, '新建工作区'),
+          h('div', { className: 'dtb-menu-sep' }),
           h('button', {
             className: 'dtb-menu-item',
             disabled: menu.ranCount === 0,
@@ -25788,6 +25900,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
             brainMemoryGraph
               ? h(MemoryStarGraph, {
                   onOpenObsidian: openObsidianNoteFromGraph,
+                  onClose: function () { setBrainMemoryGraph(false) },
                   focusRootId: focusRootNow || '',
                   focusRootTitle: focusRootNow ? wsLabel(focusRootNow) : '',
                   focusNote: memGraphFocusNote,
