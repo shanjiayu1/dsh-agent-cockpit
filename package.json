@@ -65,7 +65,11 @@
     "packages/memory/skills/",
     "packages/skills/index.js",
     "packages/skills/package.json",
-    "packages/skills/lib/"
+    "packages/skills/lib/",
+    "packages/obsidian/package.json",
+    "packages/obsidian/README.md",
+    "packages/obsidian/lib/index.js",
+    "packages/obsidian/assets/"
   ],
   "dsh": {
     "bundle": {

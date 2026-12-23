@@ -7,19 +7,21 @@
  * 3. board（packages/board）  —— 保留 /dsh-my-taskboard/* 路由
  * 4. memory（packages/memory）—— 保留 <DSH_HOME>/memories、/memory-evolve 兼容路由与记忆工具
  * 5. skills（packages/skills）—— 保留 .scoped-skills/ 作用域技能发现
+ * 6. obsidian（packages/obsidian）—— 内置 Obsidian 笔记面板与 /obsidian/api 图谱接口（可单独停用）
  */
 import os from 'node:os'
 import path from 'node:path'
 
 import { createCockpitHttpHandler, COCKPIT_API_PREFIX, collectHostTools } from './lib/cockpit-http.js'
-import { readCockpitConfig } from './lib/config.js'
+import { readCockpitConfig, readObsidianPanelVault } from './lib/config.js'
 import { apply as applyHub, inject as hubInject } from './packages/hub/index.js'
 import { apply as applyBoard } from './packages/board/index.js'
 import { apply as applyMemory, inject as memoryInject } from './packages/memory/index.js'
 import { apply as applySkills, inject as skillsInject } from './packages/skills/index.js'
+import { apply as applyObsidian, inject as obsidianInject } from './packages/obsidian/lib/index.js'
 
 export const name = 'dsh-agent-cockpit'
-export const inject = [...new Set([...(hubInject || []), ...(memoryInject || []), ...(skillsInject || [])])]
+export const inject = [...new Set([...(hubInject || []), ...(memoryInject || []), ...(skillsInject || []), ...(obsidianInject || [])])]
 
 export function apply(ctx, rawConfig = {}) {
   const logger = (ctx && ctx.logger) || console
@@ -100,6 +102,76 @@ export function apply(ctx, rawConfig = {}) {
     }
   }
 
+  /* ── 内置 Obsidian 笔记面板子模块独立托管：支持启动跳过、运行中卸载/重挂 ── */
+  let obsidianDisposer = null
+  function mountScopedObsidian() {
+    if (typeof ctx.plugin === 'function') {
+      const fork = ctx.plugin(
+        {
+          name: 'dsh-agent-cockpit:obsidian',
+          inject: obsidianInject || [],
+          apply(subCtx, subCfg) {
+            applyObsidian(subCtx, subCfg)
+          },
+        },
+        cfg.obsidian || {},
+      )
+      return () => {
+        if (fork && typeof fork.dispose === 'function') fork.dispose()
+      }
+    }
+    const disposers = []
+    let disposed = false
+    const scopedCtx = Object.create(ctx)
+    scopedCtx.effect = function (fn, label) {
+      if (disposed) return () => {}
+      const d = typeof ctx.effect === 'function' ? ctx.effect(fn, label) : fn()
+      if (typeof d === 'function') disposers.push(d)
+      return () => {
+        const idx = disposers.indexOf(d)
+        if (idx >= 0) disposers.splice(idx, 1)
+        if (typeof d === 'function') d()
+      }
+    }
+    applyObsidian(scopedCtx, cfg.obsidian || {})
+    return () => {
+      if (disposed) return
+      disposed = true
+      while (disposers.length > 0) {
+        const d = disposers.pop()
+        try { d() } catch { /* 忽略单项清理异常 */ }
+      }
+    }
+  }
+
+  function syncObsidianModule(desiredEnabled) {
+    const enabled = desiredEnabled !== false
+    if (!enabled) {
+      if (obsidianDisposer) {
+        const d = obsidianDisposer
+        obsidianDisposer = null
+        try {
+          d()
+          logger.info?.('[dsh-agent-cockpit] 已停用内置 Obsidian 子模块')
+        } catch (error) {
+          logger.warn?.(`[dsh-agent-cockpit] 卸载内置 Obsidian 子模块失败：${String((error && error.message) || error)}`)
+          throw error
+        }
+      }
+      return true
+    }
+    if (obsidianDisposer) return true
+    try {
+      obsidianDisposer = mountScopedObsidian()
+      logger.info?.('[dsh-agent-cockpit] 已启用内置 Obsidian 子模块')
+      return true
+    } catch (error) {
+      obsidianDisposer = null
+      logger.warn?.(`[dsh-agent-cockpit] 子模块 obsidian 挂载失败（若已单独安装 dsh-obsidian-panel，可设 obsidianEnabled=false 避免路由冲突）：${String((error && error.message) || error)}`)
+      throw error
+    }
+  }
+
   if (typeof ctx.effect === 'function') {
     ctx.effect(() => () => {
       if (memoryDisposer) {
@@ -107,7 +179,12 @@ export function apply(ctx, rawConfig = {}) {
         memoryDisposer = null
         try { d() } catch { /* ignore */ }
       }
-    }, 'dsh-agent-cockpit: memory lifecycle')
+      if (obsidianDisposer) {
+        const d = obsidianDisposer
+        obsidianDisposer = null
+        try { d() } catch { /* ignore */ }
+      }
+    }, 'dsh-agent-cockpit: optional submodules lifecycle')
   }
 
   // 1. cockpit 私有配置与工具目录接口（config.json + /tools 宿主实时工具清单）
@@ -128,10 +205,14 @@ export function apply(ctx, rawConfig = {}) {
         return collectHostTools({ toolsSvc, agentsSvc, dshHome })
       },
       onConfigChange: (saved, patch) => {
+        let ok = true
         if (patch && Object.prototype.hasOwnProperty.call(patch, 'memoryEnabled')) {
-          return syncMemoryModule(saved.memoryEnabled !== false)
+          ok = syncMemoryModule(saved.memoryEnabled !== false) && ok
         }
-        return true
+        if (patch && Object.prototype.hasOwnProperty.call(patch, 'obsidianEnabled')) {
+          ok = syncObsidianModule(saved.obsidianEnabled !== false) && ok
+        }
+        return ok
       },
     })
     const route = {
@@ -154,10 +235,10 @@ export function apply(ctx, rawConfig = {}) {
     logger.warn?.('[dsh-agent-cockpit] webServer 不可用，配置接口未挂载')
   }
 
-  // 2. 四子模块按原契约挂载（单模块失败只记录警告，不拖垮其它模块；memory 受 memoryEnabled 控制）
+  // 2. 五子模块按原契约挂载（单模块失败只记录警告，不拖垮其它模块；memory/obsidian 支持独立启停）
   const hubCfg = Object.assign({}, cfg.hub || cfg)
-  if (!hubCfg.memoryLinkVault && cockpitCfg.memoryLinkVault) {
-    hubCfg.memoryLinkVault = cockpitCfg.memoryLinkVault
+  if (!hubCfg.memoryLinkVault) {
+    hubCfg.memoryLinkVault = cockpitCfg.memoryLinkVault || readObsidianPanelVault(dshHome) || null
   }
   const modules = [
     ['hub', () => applyHub(ctx, hubCfg)],
@@ -181,5 +262,15 @@ export function apply(ctx, rawConfig = {}) {
     }
   } else {
     logger.info?.('[dsh-agent-cockpit] 已按配置跳过内置记忆子模块（memoryEnabled=false）')
+  }
+
+  if (cockpitCfg.obsidianEnabled !== false) {
+    try {
+      syncObsidianModule(true)
+    } catch {
+      /* 错误已在 syncObsidianModule 中记录警告（如外部独立版已挂载 /obsidian/api），不拖垮其它子模块 */
+    }
+  } else {
+    logger.info?.('[dsh-agent-cockpit] 已按配置跳过内置 Obsidian 子模块（obsidianEnabled=false）')
   }
 }

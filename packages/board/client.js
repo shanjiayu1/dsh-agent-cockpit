@@ -24421,60 +24421,62 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                 var detail = row.reason || row.toolName || ''
                 var rowOptions = Array.isArray(row.options) ? row.options : []
                 var rowBusy = acpAnswerBusy === row.requestId
-                return h('div', { key: 'acp-' + row.requestId, className: 'dtb-brain-cards-row' },
-                  h('button', {
-                    className: 'dtb-brain-cards-open',
-                    title: (sid ? title + ' · 点击切换到这个会话处理' : title + ' · 这条没有绑定对话，用右侧按钮直接作答'),
-                    onClick: function () {
-                      if (!sid) { setNotice('这条 ACP 待确认没有绑定对话，请用右侧按钮直接作答'); return }
-                      ensureBrainWorkbench()
-                      setBrainPick(owner)
-                      setBrainPickSession(sid)
-                      setBrainReplyOpen(true)
-                    }
-                  },
-                    h('span', { className: 'dtb-brain-cards-ws dtb-brain-cards-prefix', title: wsTitle[owner] || (sid ? '未归属' : '无对话') }, wsTitle[owner] || (sid ? '未归属' : '无对话')),
-                    h('span', { className: 'dtb-brain-cards-title' }, title),
-                    h('span', { className: 'dtb-brain-cards-ws' },
-                      (kindLabel + (detail ? ' · ' + detail : '')).slice(0, 40))),
-                  /* 没绑对话的那批没有详情栏可去（它们不属于任何会话），
-                   * 所以作答入口必须就在这一行——否则用户只能跑去设置页。
-                   * 审批类按钮直接给；提问/表单类要摊开完整作答块（要逐题选、
-                   * 要填多个字段，一行按钮放不下）。 */
-                  (function () {
-                    var rowQuestions = Array.isArray(row.questions) ? row.questions : []
-                    var rowFields = Array.isArray(row.fields) ? row.fields : []
-                    var needsPanel = rowQuestions.length > 0 || rowFields.length > 0
-                    if (!needsPanel) {
-                      if (!rowOptions.length) return null
+                return h('div', { key: 'acp-' + row.requestId, className: 'dtb-brain-acp-group', style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+                  h('div', { className: 'dtb-brain-cards-row' },
+                    h('button', {
+                      className: 'dtb-brain-cards-open',
+                      title: (sid ? title + ' · 点击切换到这个会话处理' : title + ' · 这条没有绑定对话，用右侧按钮直接作答'),
+                      onClick: function () {
+                        if (!sid) { setNotice('这条 ACP 待确认没有绑定对话，请用右侧按钮直接作答'); return }
+                        setBrainPermissionOpen(false)
+                        ensureBrainWorkbench()
+                        setBrainPick(owner)
+                        setBrainPickSession(sid)
+                        setBrainReplyOpen(true)
+                      }
+                    },
+                      h('span', { className: 'dtb-brain-cards-ws dtb-brain-cards-prefix', title: wsTitle[owner] || (sid ? '未归属' : '无对话') }, wsTitle[owner] || (sid ? '未归属' : '无对话')),
+                      h('span', { className: 'dtb-brain-cards-title' }, title),
+                      h('span', { className: 'dtb-brain-cards-ws' },
+                        (kindLabel + (detail ? ' · ' + detail : '')).slice(0, 40))),
+                    /* 没绑对话的那批没有详情栏可去（它们不属于任何会话），
+                     * 所以作答入口必须就在这一行——否则用户只能跑去设置页。
+                     * 审批类按钮直接给；提问/表单类要摊开完整作答块（要逐题选、
+                     * 要填多个字段，一行按钮放不下）。 */
+                    (function () {
+                      var rowQuestions = Array.isArray(row.questions) ? row.questions : []
+                      var rowFields = Array.isArray(row.fields) ? row.fields : []
+                      var needsPanel = rowQuestions.length > 0 || rowFields.length > 0
+                      if (!needsPanel) {
+                        if (!rowOptions.length) return null
+                        return h('span', { className: 'dtb-brain-acp-inline' },
+                          rowOptions.map(function (option, index) {
+                            var id = option && option.optionId !== undefined ? String(option.optionId) : ''
+                            var name = (option && option.name) || id || ('选项 ' + (index + 1))
+                            var isReject = /reject|deny|refuse|cancel/i.test(String(option && option.kind || '') + ' ' + name)
+                            return h('button', {
+                              key: 'acp-inline-' + row.requestId + '-' + index,
+                              className: 'dtb-brain-alias-btn' + (isReject ? ' ghost' : ''),
+                              disabled: rowBusy,
+                              title: name,
+                              onClick: function () { answerAcpPending(row, id) }
+                            }, rowBusy ? '…' : name)
+                          }))
+                      }
+                      var open = acpExpandId === row.requestId
                       return h('span', { className: 'dtb-brain-acp-inline' },
-                        rowOptions.map(function (option, index) {
-                          var id = option && option.optionId !== undefined ? String(option.optionId) : ''
-                          var name = (option && option.name) || id || ('选项 ' + (index + 1))
-                          var isReject = /reject|deny|refuse|cancel/i.test(String(option && option.kind || '') + ' ' + name)
-                          return h('button', {
-                            key: 'acp-inline-' + row.requestId + '-' + index,
-                            className: 'dtb-brain-alias-btn' + (isReject ? ' ghost' : ''),
-                            disabled: rowBusy,
-                            title: name,
-                            onClick: function () { answerAcpPending(row, id) }
-                          }, rowBusy ? '…' : name)
-                        }))
-                    }
-                    var open = acpExpandId === row.requestId
-                    return h('span', { className: 'dtb-brain-acp-inline' },
-                      h('button', {
-                        className: 'dtb-brain-alias-btn' + (open ? ' on' : ''),
-                        disabled: rowBusy,
-                        title: open ? '收起' : '展开作答',
-                        onClick: function () { setAcpExpandId(open ? '' : row.requestId) }
-                      }, open ? '收起' : (rowFields.length ? '填写' : '作答')))
-                  })()),
-                /* 摊开后的完整作答块：放在行下面，独占一行。 */
-                acpExpandId === row.requestId
-                  ? h('div', { className: 'dtb-brain-acp-expand' },
-                      acpPendingBlock([row]))
-                  : null
+                        h('button', {
+                          className: 'dtb-brain-alias-btn' + (open ? ' on' : ''),
+                          disabled: rowBusy,
+                          title: open ? '收起' : '展开作答',
+                          onClick: function () { setAcpExpandId(open ? '' : row.requestId) }
+                        }, open ? '收起' : (rowFields.length ? '填写' : '作答')))
+                    })()),
+                  /* 摊开后的完整作答块：放在行下面，独占一行。 */
+                  acpExpandId === row.requestId
+                    ? h('div', { className: 'dtb-brain-acp-expand' },
+                        acpPendingBlock([row]))
+                    : null)
               }))
           : null
         /* 落卡确认：外部来源进的需求在等「落到哪个工作区」。
