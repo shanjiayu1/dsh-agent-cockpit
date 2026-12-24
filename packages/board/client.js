@@ -932,6 +932,460 @@ window.__ModuleLoader__.load({
       return rows
     }
 
+    /* 子脑图选择器（单弹层「搜索 + 树形直选」）：
+     *   · 树形模式（query 为空）：首行「总网」+ 按层级展开的主树根 + 聚合项「其他工作区」；
+     *     默认展开当前聚焦节点的所有祖先及当前节点自身（便于一步直达子工作区），
+     *     用户手动点 ▸/▾ 记在 expanded 表里覆盖默认展开态；
+     *     叶子节点 count = 0（绝不伪造 1）。
+     *   · 搜索模式（query 非空）：跨任意层级模糊匹配（支持空格分词与祖先路径匹配），
+     *     按「名称精确/前缀 > 名称包含 > 路径包含」排序，附带祖先路径方便一键直达。
+     * 纯函数，便于测试单独在 vm 里验证。 */
+    function brainFocusTreeRows(opts) {
+      var o = opts || {}
+      var rootIds = Array.isArray(o.rootIds) ? o.rootIds : []
+      var kids = o.kids || {}
+      var parentOf = o.parentOf || {}
+      var labelOf = typeof o.labelOf === 'function' ? o.labelOf : function (id) { return String(id || '') }
+      var countOf = typeof o.countOf === 'function' ? o.countOf : function () { return 0 }
+      var outerIds = Array.isArray(o.outerIds) ? o.outerIds : []
+      var showOthers = o.showOthers !== false
+      var otherGroupId = o.otherGroupId || '__other_projects__'
+      var focusRootNow = o.focusRootNow || ''
+      var expanded = o.expanded || {}
+      var runningOf = o.runningOf || {}
+      var totalCount = Number(o.totalCount) || 0
+      var expandOtherGroup = !!o.expandOtherGroup
+      var q = String(o.query || '').trim().toLowerCase()
+
+      var defaultOpen = {}
+      if (focusRootNow && focusRootNow !== otherGroupId) {
+        var cursor = focusRootNow
+        var guard = 0
+        while (cursor && guard++ < 40) {
+          defaultOpen[cursor] = true
+          cursor = parentOf[cursor] || ''
+        }
+        if (expandOtherGroup && outerIds.indexOf(focusRootNow) >= 0) {
+          defaultOpen[otherGroupId] = true
+        }
+      }
+      function isOpen(id) {
+        if (Object.prototype.hasOwnProperty.call(expanded, id)) return !!expanded[id]
+        return !!defaultOpen[id]
+      }
+      function ancestorPath(id) {
+        var parts = []
+        var cur = parentOf[id] || ''
+        var g = 0
+        while (cur && g++ < 40) {
+          parts.unshift(labelOf(cur))
+          cur = parentOf[cur] || ''
+        }
+        return parts.join(' / ')
+      }
+
+      var rows = []
+      if (!q) {
+        rows.push({
+          id: '',
+          kind: 'hub',
+          title: '总网',
+          depth: 0,
+          hasChildren: false,
+          expanded: false,
+          count: totalCount,
+          running: 0,
+          path: '',
+          parentId: '',
+          isOtherGroup: false
+        })
+        var seen = {}
+        function walkTree(id, depth) {
+          if (!id || seen[id]) return
+          seen[id] = true
+          var isOther = id === otherGroupId
+          var children = isOther ? (expandOtherGroup ? outerIds : []) : (Array.isArray(kids[id]) ? kids[id] : [])
+          var hasChildren = children.length > 0
+          var open = hasChildren && isOpen(id)
+          var cnt = Number(countOf(id)) || 0
+          rows.push({
+            id: id,
+            kind: isOther ? 'other' : 'ws',
+            title: labelOf(id),
+            depth: depth,
+            hasChildren: hasChildren,
+            expanded: open,
+            count: cnt,
+            running: Number(runningOf[id]) || 0,
+            path: '',
+            parentId: depth > 0 ? (parentOf[id] || '') : '',
+            isOtherGroup: isOther
+          })
+          if (!open) return
+          for (var ci = 0; ci < children.length; ci++) walkTree(children[ci], depth + 1)
+        }
+        for (var ri = 0; ri < rootIds.length; ri++) walkTree(rootIds[ri], 0)
+        return rows
+      }
+
+      var tokens = q.split(/\s+/).filter(Boolean)
+      function matchAll(text) {
+        var hay = String(text || '').toLowerCase()
+        for (var ti = 0; ti < tokens.length; ti++) {
+          if (hay.indexOf(tokens[ti]) < 0) return false
+        }
+        return true
+      }
+      function rankOf(title, fullText) {
+        var tl = String(title || '').toLowerCase()
+        if (tl === q) return 0
+        if (tl.indexOf(q) === 0) return 1
+        if (matchAll(tl)) return 2
+        if (matchAll(fullText)) return 3
+        return 4
+      }
+
+      if (matchAll('总网 全部 工作区 hub all')) {
+        rows.push({
+          id: '',
+          kind: 'hub',
+          title: '总网',
+          depth: 0,
+          hasChildren: false,
+          expanded: false,
+          count: totalCount,
+          running: 0,
+          path: '完整网络',
+          parentId: '',
+          isOtherGroup: false,
+          _rank: -1,
+          _order: -1
+        })
+      }
+
+      var flat = []
+      var seenSearch = {}
+      var order = 0
+      function collectMain(id) {
+        if (!id || seenSearch[id] || id === otherGroupId) return
+        seenSearch[id] = true
+        var title = labelOf(id)
+        var anc = ancestorPath(id)
+        var fullText = title + (anc ? ' ' + anc : '')
+        if (matchAll(fullText)) {
+          flat.push({
+            id: id,
+            kind: 'ws',
+            title: title,
+            depth: 0,
+            hasChildren: false,
+            expanded: false,
+            count: Number(countOf(id)) || 0,
+            running: Number(runningOf[id]) || 0,
+            path: anc,
+            parentId: parentOf[id] || '',
+            isOtherGroup: false,
+            _rank: rankOf(title, fullText),
+            _order: order++
+          })
+        }
+        var children = Array.isArray(kids[id]) ? kids[id] : []
+        for (var ci = 0; ci < children.length; ci++) collectMain(children[ci])
+      }
+      for (var sri = 0; sri < rootIds.length; sri++) collectMain(rootIds[sri])
+
+      if (showOthers && outerIds.length) {
+        var otherTitle = labelOf(otherGroupId)
+        if (matchAll(otherTitle + ' 外圈 独立项目 other')) {
+          flat.push({
+            id: otherGroupId,
+            kind: 'other',
+            title: otherTitle,
+            depth: 0,
+            hasChildren: false,
+            expanded: false,
+            count: outerIds.length,
+            running: Number(runningOf[otherGroupId]) || 0,
+            path: '最外圈独立项目',
+            parentId: '',
+            isOtherGroup: true,
+            _rank: rankOf(otherTitle, otherTitle + ' 外圈'),
+            _order: order++
+          })
+        }
+        for (var oi = 0; oi < outerIds.length; oi++) {
+          var oid = outerIds[oi]
+          if (!oid || seenSearch[oid]) continue
+          seenSearch[oid] = true
+          var oTitle = labelOf(oid)
+          var oFull = oTitle + ' ' + otherTitle + ' 外圈 独立项目'
+          if (matchAll(oFull)) {
+            flat.push({
+              id: oid,
+              kind: 'ws',
+              title: oTitle,
+              depth: 0,
+              hasChildren: false,
+              expanded: false,
+              count: 0,
+              running: Number(runningOf[oid]) || 0,
+              path: otherTitle,
+              parentId: '',
+              isOtherGroup: false,
+              _rank: rankOf(oTitle, oFull),
+              _order: order++
+            })
+          }
+        }
+      }
+
+      flat.sort(function (a, b) {
+        return a._rank !== b._rank ? a._rank - b._rank : a._order - b._order
+      })
+      for (var fi = 0; fi < flat.length; fi++) rows.push(flat[fi])
+      return rows
+    }
+
+    /* 落卡确认自定义弹窗：按工作区读取真实未归档会话列表。
+     * 兼容 { byId, ids }（DSH 真实结构）以及数组/items 兜底；
+     * 过滤已归档、无归属子代理与空白未执行会话，按「运行中优先 → 更新时间倒序」排列。
+     * 纯函数，便于测试单独在 vm 里验证。 */
+    function brainPickerSessions(wsId, sessionCatalog, archivedMap, ownerOf, hasExecOf, acpRuns) {
+      if (!wsId || !sessionCatalog) return []
+      var raw = []
+      if (Array.isArray(sessionCatalog)) {
+        raw = sessionCatalog
+      } else if (sessionCatalog.byId && typeof sessionCatalog.byId === 'object') {
+        var idOrder = Array.isArray(sessionCatalog.ids) && sessionCatalog.ids.length
+          ? sessionCatalog.ids
+          : Object.keys(sessionCatalog.byId)
+        for (var k = 0; k < idOrder.length; k++) {
+          var sObj = sessionCatalog.byId[idOrder[k]]
+          if (sObj) raw.push(sObj)
+        }
+        if (Array.isArray(sessionCatalog.ids) && sessionCatalog.ids.length) {
+          var allKeys = Object.keys(sessionCatalog.byId)
+          for (var ak = 0; ak < allKeys.length; ak++) {
+            var extra = sessionCatalog.byId[allKeys[ak]]
+            if (extra) raw.push(extra)
+          }
+        }
+      } else if (Array.isArray(sessionCatalog.items)) {
+        raw = sessionCatalog.items
+      }
+      var arch = archivedMap || {}
+      var acp = acpRuns || {}
+      var list = []
+      var seen = {}
+      for (var i = 0; i < raw.length; i++) {
+        var s = raw[i]
+        var sid = s && (s.id || s.sessionId)
+        if (!sid || arch[sid] || seen[sid]) continue
+        if (s.origin === 'subagent' && !s.registeredWorkspaceId) continue
+        var hasExec = typeof hasExecOf === 'function' ? !!hasExecOf(s) : true
+        if (s.blank && !s.registeredWorkspaceId && !hasExec && !acp[sid]) continue
+        var owner = (typeof ownerOf === 'function' ? ownerOf(s) : '') || s.registeredWorkspaceId || ''
+        if (owner !== wsId) continue
+        seen[sid] = true
+        list.push({
+          sessionId: sid,
+          title: String(s.title || s.displayTitle || sid).replace(/\s+/g, ' ').trim().slice(0, 64),
+          updatedAt: Number(s.updatedAt || s.createdAt || 0),
+          running: !!(s.running || (acp[sid] && acp[sid].running))
+        })
+      }
+      list.sort(function (a, b) {
+        if (a.running !== b.running) return a.running ? -1 : 1
+        return b.updatedAt - a.updatedAt
+      })
+      return list
+    }
+
+    /* 贾维斯工作区定位：只取该工作区自身的直属最近运行/更新会话；
+     * 若该工作区本身没有活跃对话框，返回 sessionId=''，不跳到子工作区，
+     * 以便在贾维斯高亮该工作区本身，并把左上「会话详情」切换为「工作区详情」。
+     * 纯函数，便于测试单独验证。 */
+    function brainPickLatestWorkspaceSession(wsId, kidsMap, sessionCatalog, archivedMap, ownerOf, hasExecOf, acpRuns) {
+      if (!wsId) return { workspaceId: '', sessionId: '' }
+      var direct = brainPickerSessions(wsId, sessionCatalog, archivedMap, ownerOf, hasExecOf, acpRuns)
+      if (direct.length) {
+        return { workspaceId: wsId, sessionId: direct[0].sessionId }
+      }
+      return { workspaceId: wsId, sessionId: '' }
+    }
+
+    /* 语音输入纯工具：把 16kHz 单声道 Float32 采样打包成标准 PCM16 WAV（与宿主 speechToText 契约一致）。 */
+    function voiceEncodeWav16k(samples) {
+      var list = samples && samples.length ? samples : new Float32Array(0)
+      var bytes = new Uint8Array(44 + list.length * 2)
+      var view = new DataView(bytes.buffer)
+      function putAscii(at, str) {
+        for (var i = 0; i < str.length; i++) bytes[at + i] = str.charCodeAt(i)
+      }
+      putAscii(0, 'RIFF')
+      view.setUint32(4, bytes.length - 8, true)
+      putAscii(8, 'WAVE')
+      putAscii(12, 'fmt ')
+      view.setUint32(16, 16, true)
+      view.setUint16(20, 1, true)
+      view.setUint16(22, 1, true)
+      view.setUint32(24, 16000, true)
+      view.setUint32(28, 32000, true)
+      view.setUint16(32, 2, true)
+      view.setUint16(34, 16, true)
+      putAscii(36, 'data')
+      view.setUint32(40, list.length * 2, true)
+      for (var s = 0; s < list.length; s++) {
+        var v = Math.max(-1, Math.min(1, Number(list[s]) || 0))
+        view.setInt16(44 + s * 2, Math.round(v * (v < 0 ? 32768 : 32767)), true)
+      }
+      return bytes
+    }
+
+    /* 把识别文字精准插入到输入框当前光标/选区位置，返回更新后的文本与新光标位置。 */
+    function voiceInsertAtCursor(currentText, transcript, selStart, selEnd) {
+      var base = String(currentText || '')
+      var add = String(transcript || '').trim()
+      if (!add) return { text: base, cursor: typeof selEnd === 'number' ? selEnd : base.length }
+      var start = typeof selStart === 'number' && selStart >= 0 && selStart <= base.length ? selStart : base.length
+      var end = typeof selEnd === 'number' && selEnd >= start && selEnd <= base.length ? selEnd : start
+      var before = base.slice(0, start)
+      var after = base.slice(end)
+      var needLeadSpace = before.length > 0 && /[A-Za-z0-9]$/.test(before) && /^[A-Za-z0-9]/.test(add)
+      var chunk = (needLeadSpace ? ' ' : '') + add
+      return {
+        text: before + chunk + after,
+        cursor: before.length + chunk.length
+      }
+    }
+
+    function voiceFormatElapsed(sec) {
+      var s = Math.max(0, Math.floor(Number(sec) || 0))
+      var m = Math.floor(s / 60)
+      var r = s % 60
+      return m + ':' + (r < 10 ? '0' + r : String(r))
+    }
+
+    /* 落卡确认自定义弹窗：构建紧凑「搜索 + 树形直选」工作区行。
+     *   · 树形模式（query 为空）：按层级展示主树根与可展开的「其他工作区」虚拟分组，
+     *     默认展开 selectedId 的祖先链与自身，手动 expanded 覆盖；叶子 count = 0。
+     *   · 搜索模式（query 非空）：跨任意层级模糊匹配所有具体工作区（跳过虚拟分组头），
+     *     按「名称精确/前缀 > 名称包含 > 路径包含」排序并附带祖先路径。
+     * 纯函数，便于测试单独验证。 */
+    function brainPickerWorkspaceRows(opts) {
+      var o = opts || {}
+      var byId = o.byId || {}
+      var kids = o.kids || {}
+      var selectedId = o.selectedId || ''
+      var expanded = o.expanded || {}
+      var descCount = typeof o.descCount === 'function' ? o.descCount : function () { return 0 }
+      var q = String(o.query || '').trim().toLowerCase()
+
+      var defaultOpen = {}
+      if (selectedId && byId[selectedId]) {
+        var cur = selectedId
+        var g = 0
+        while (cur && byId[cur] && g++ < 30) {
+          defaultOpen[cur] = true
+          cur = byId[cur].parentId || ''
+        }
+      }
+      function isOpen(id) {
+        if (Object.prototype.hasOwnProperty.call(expanded, id)) return !!expanded[id]
+        return !!defaultOpen[id]
+      }
+      function ancPath(id) {
+        var parts = []
+        var c = byId[id] ? (byId[id].parentId || '') : ''
+        var guard = 0
+        while (c && byId[c] && guard++ < 30) {
+          parts.unshift(byId[c].title || c)
+          c = byId[c].parentId || ''
+        }
+        return parts.join(' / ')
+      }
+
+      var rows = []
+      var rootList = Array.isArray(kids['']) ? kids[''] : []
+      if (!q) {
+        var seen = {}
+        function walk(id, depth) {
+          if (!id || seen[id] || !byId[id]) return
+          seen[id] = true
+          var node = byId[id]
+          var children = Array.isArray(kids[id]) ? kids[id] : []
+          var hasChildren = children.length > 0
+          var open = hasChildren && isOpen(id)
+          rows.push({
+            id: id,
+            title: node.title || id,
+            path: '',
+            depth: depth,
+            hasChildren: hasChildren,
+            expanded: open,
+            count: Number(descCount(id)) || 0,
+            isVirtual: !!node.isVirtual
+          })
+          if (!open) return
+          for (var ci = 0; ci < children.length; ci++) walk(children[ci], depth + 1)
+        }
+        for (var ri = 0; ri < rootList.length; ri++) walk(rootList[ri], 0)
+        return rows
+      }
+
+      var tokens = q.split(/\s+/).filter(Boolean)
+      function matchAll(text) {
+        var hay = String(text || '').toLowerCase()
+        for (var ti = 0; ti < tokens.length; ti++) {
+          if (hay.indexOf(tokens[ti]) < 0) return false
+        }
+        return true
+      }
+      function rankOf(title, fullText) {
+        var tl = String(title || '').toLowerCase()
+        if (tl === q) return 0
+        if (tl.indexOf(q) === 0) return 1
+        if (matchAll(tl)) return 2
+        if (matchAll(fullText)) return 3
+        return 4
+      }
+
+      var flat = []
+      var seenS = {}
+      var order = 0
+      function collect(id) {
+        if (!id || seenS[id] || !byId[id]) return
+        seenS[id] = true
+        var node = byId[id]
+        if (!node.isVirtual) {
+          var title = node.title || id
+          var anc = ancPath(id)
+          var full = title + (anc ? ' ' + anc : '')
+          if (matchAll(full)) {
+            flat.push({
+              id: id,
+              title: title,
+              path: anc,
+              depth: 0,
+              hasChildren: false,
+              expanded: false,
+              count: Number(descCount(id)) || 0,
+              isVirtual: false,
+              _rank: rankOf(title, full),
+              _order: order++
+            })
+          }
+        }
+        var children = Array.isArray(kids[id]) ? kids[id] : []
+        for (var ci = 0; ci < children.length; ci++) collect(children[ci])
+      }
+      for (var sri = 0; sri < rootList.length; sri++) collect(rootList[sri])
+      flat.sort(function (a, b) {
+        return a._rank !== b._rank ? a._rank - b._rank : a._order - b._order
+      })
+      return flat
+    }
+
     /* 修改节点折叠：初始节点 + 最新 5 条修改（共 6 条）是默认可见范围。
      *
      * 一条链跑了十几次修改时，一进门就是一屏节点，要求和底部按钮全被挤走；
@@ -2963,6 +3417,28 @@ window.__ModuleLoader__.load({
       '.dtb-toggle.on{border-color:var(--dsw-alias-state-business-primary,#12b886);color:var(--dsw-alias-state-business-primary,#12b886)}',
       '.dtb-ingress{flex:none;display:flex;flex-direction:column;gap:6px}',
       '.dtb-ingress-row{display:flex;align-items:center;gap:8px}',
+      /* 语音输入按钮（中枢输入 / 追问框 / 新建定时追问任务 / 补充引导） */
+      '.dtb-voice-btn{flex:none;box-sizing:border-box;height:34px;min-width:34px;padding:0 9px;display:inline-flex;align-items:center;justify-content:center;gap:5px;border:1px solid rgba(100,217,233,.34);border-radius:9px;background:rgba(67,191,208,.10);color:#bceef7;font:inherit;font-size:11.5px;line-height:1;cursor:pointer;transition:background .14s,border-color .14s,color .14s,box-shadow .14s;user-select:none}',
+      '.dtb-voice-btn:hover:not(:disabled){background:rgba(67,191,208,.22);border-color:rgba(100,217,233,.72);color:#eefcff}',
+      '.dtb-voice-btn:disabled{opacity:.45;cursor:not-allowed}',
+      '.dtb-voice-btn.compact{height:22px;min-width:24px;padding:0 7px;border-radius:7px;font-size:10.5px}',
+      '.dtb-voice-btn.modal{height:30px;min-width:32px;padding:0 10px;border-radius:8px;font-size:11.5px}',
+      '.dtb-voice-btn.push-left{margin-right:auto}',
+      '.dtb-voice-btn>svg{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}',
+      '.dtb-voice-btn.compact>svg{width:12px;height:12px}',
+      '.dtb-voice-btn.recording{border-color:rgba(248,113,113,.85)!important;background:rgba(239,68,68,.22)!important;color:#fee2e2!important;box-shadow:0 0 12px rgba(239,68,68,.32)}',
+      '.dtb-voice-btn.transcribing{border-color:rgba(94,240,200,.7)!important;background:rgba(94,240,200,.16)!important;color:#d7fff3!important}',
+      '.dtb-voice-dot{width:7px;height:7px;border-radius:50%;flex:none;background:#f87171;box-shadow:0 0 8px rgba(248,113,113,.9);animation:dtb-voice-pulse 1s ease-in-out infinite}',
+      '.dtb-voice-btn.transcribing .dtb-voice-dot{background:#5ef0c8;box-shadow:0 0 8px rgba(94,240,200,.9)}',
+      '.dtb-voice-time{font-variant-numeric:tabular-nums;font-weight:600;letter-spacing:.02em}',
+      '@keyframes dtb-voice-pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.38;transform:scale(1.22)}}',
+      '.dtb-theme-app .dtb-voice-btn{border:var(--dtb-border-w) solid var(--dtb-ink)!important;background:var(--dtb-card)!important;color:var(--dtb-ink)!important;border-radius:10px!important;box-shadow:2px 2px 0 var(--dtb-ink)!important;font-weight:700}',
+      '.dtb-theme-app .dtb-voice-btn:hover:not(:disabled){background:var(--dtb-paper-deep)!important}',
+      '.dtb-theme-app .dtb-voice-btn.compact{height:22px!important;border-radius:7px!important;box-shadow:1.5px 1.5px 0 var(--dtb-ink)!important}',
+      '.dtb-theme-app .dtb-voice-btn.recording{background:#fee2e2!important;border-color:#dc2626!important;color:#991b1b!important;box-shadow:2px 2px 0 #dc2626!important}',
+      '.dtb-theme-app .dtb-voice-btn.transcribing{background:var(--dtb-tint-teal,#b2f5ea)!important;color:var(--dtb-ink)!important}',
+      '.dtb-jarvis-composer-host .dtb-voice-btn{background:rgba(4,20,36,.84);border-color:rgba(56,189,248,.34);color:#bae6fd}',
+      '.dtb-jarvis-composer-host .dtb-voice-btn:hover:not(:disabled){border-color:#38bdf8;background:rgba(14,165,233,.24);color:#fff}',
       '.dtb-ingress-model{display:flex;align-items:center;gap:6px}',
       '.dtb-ingress-input{box-sizing:border-box;flex:1;min-width:0;height:34px;padding:0 11px;border:1px solid var(--dsw-alias-border-l3,#343a52);border-radius:8px;background:var(--dsw-alias-bg-layer-1,#20263a);color:inherit;font:inherit;font-size:13px;outline:none}',
       '.dtb-ingress-input:focus{border-color:var(--dsw-alias-state-business-primary,#12b886)}',
@@ -3337,12 +3813,13 @@ window.__ModuleLoader__.load({
       '.dtb-brain-head-btn:hover{background:color-mix(in srgb,var(--brain-accent) 22%,transparent)}',
       '.dtb-brain-metrics{position:absolute;z-index:2;right:24px;top:24px;display:flex;gap:0;padding:11px 4px;border:1px solid var(--brain-line);border-radius:12px;background:var(--brain-panel);backdrop-filter:blur(14px);pointer-events:none}',
       /* 概览条整体不拦指针，只有这个「只看今天」小按钮需要可点。 */
-      /* ── 子脑图筛选器：总网 + 每个母工作区一行胶囊，固定在画布左下工具条上方 ── */
-      /* ── 子脑图切换器：贴在搜索框右侧，点一下展开候选面板 ── */
+      /* ── 子脑图切换器：贴在搜索框右侧，点一下直接展开「搜索 + 树形直选」一体面板 ── */
       /* 搜索框右侧的一排小按钮：子脑图选择器 + 只看今天（间距恒定）。 */
       '.dtb-brain-toprow{position:absolute;top:10px;left:218px;z-index:5;display:flex;align-items:center;gap:6px;max-width:calc(100% - 240px)}',
       '.dtb-brain-toprow.compact{left:48px;max-width:calc(100% - 70px)}',
+      '.dtb-brain-focusgroup{position:relative;display:inline-flex;align-items:center;max-width:198px;flex:0 1 auto}',
       '.dtb-brain-focustrigger{position:relative;box-sizing:border-box;height:30px;display:flex;align-items:center;gap:6px;padding:0 10px;border:1px solid #38dfff99;border-radius:16px;background:#06182cba;box-shadow:0 0 12px #2be8ff20,inset 0 0 8px #25d9ff09;color:#e9fbff;font:inherit;font-size:11px;line-height:1;cursor:pointer;width:auto;max-width:170px;overflow:hidden;flex:0 1 auto}',
+      '.dtb-brain-focustrigger.has-reset{border-top-right-radius:0;border-bottom-right-radius:0;border-right:0;padding-right:8px}',
       '.dtb-brain-focustrigger:hover{border-color:#5ef0c8;box-shadow:0 0 16px #5ef0c833}',
       '.dtb-brain-focustrigger.on{border-color:#5ef0c8;background:rgba(94,240,200,.16)}',
       '.dtb-brain-focustrigger>svg{flex:none;width:13px;height:13px;fill:none;stroke:#6fe7ff;stroke-width:1.5;stroke-linejoin:round}',
@@ -3350,6 +3827,8 @@ window.__ModuleLoader__.load({
       '.dtb-brain-focustrigger-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}',
       '.dtb-brain-focustrigger-caret{flex:none;font-size:9px;opacity:.75;transition:transform .15s ease}',
       '.dtb-brain-focustrigger-caret.up{transform:rotate(180deg)}',
+      '.dtb-brain-focusreset{flex:none;box-sizing:border-box;height:30px;width:24px;padding:0;display:flex;align-items:center;justify-content:center;border:1px solid #38dfff99;border-left:1px solid rgba(56,223,255,.32);border-radius:0 16px 16px 0;background:#06182cba;box-shadow:0 0 12px #2be8ff20,inset 0 0 8px #25d9ff09;color:#9cdff2;font:inherit;font-size:13px;line-height:1;cursor:pointer}',
+      '.dtb-brain-focusreset:hover{border-color:#5ef0c8;background:rgba(94,240,200,.2);color:#fff}',
       /* 「只看今天」小图标：和子脑图选择器同款胶囊，正方形、只放图标。 */
       '.dtb-brain-todaytrigger{position:relative;flex:0 0 auto;box-sizing:border-box;width:30px;height:30px;padding:0;display:flex;align-items:center;justify-content:center;border:1px solid #38dfff99;border-radius:16px;background:#06182cba;box-shadow:0 0 12px #2be8ff20,inset 0 0 8px #25d9ff09;cursor:pointer}',
       '.dtb-brain-todaytrigger:hover{border-color:#ffd479;box-shadow:0 0 16px #ffd47933}',
@@ -3357,32 +3836,50 @@ window.__ModuleLoader__.load({
       '.dtb-brain-todaytrigger>svg{width:13px;height:13px;fill:none;stroke:#6fe7ff;stroke-width:1.4;stroke-linecap:round}',
       '.dtb-brain-todaytrigger.on>svg{stroke:#ffd479}',
       '.dtb-brain-todaytrigger:focus-visible{outline:2px solid #5ef0c8;outline-offset:2px}',
-      '.dtb-brain-focusbar{position:absolute;top:48px;left:218px;z-index:6;display:flex;flex-wrap:wrap;gap:5px;max-width:min(560px,calc(100% - 240px));padding:7px;border:1px solid var(--dtb-glass-edge-top,#38d6fb44);border-radius:12px;background:color-mix(in srgb,var(--dtb-glass-tint,#0b2233) 62%,rgba(4,14,22,.72));backdrop-filter:blur(12px);box-shadow:0 10px 26px rgba(0,0,0,.38)}',
-      '.dtb-brain-focusbar.compact{left:48px;max-width:min(560px,calc(100% - 70px))}',
-      '.dtb-brain-focusbar-label{flex:none;align-self:center;padding:0 4px;font-size:10px;line-height:22px;color:#8fb4c7;letter-spacing:.4px}',
-      '.dtb-brain-focuschip{flex:none;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 10px;border:1px solid rgba(122,162,247,.4);border-radius:999px;background:rgba(122,162,247,.10);color:#cfe0ff;font:inherit;font-size:11px;line-height:22px;cursor:pointer}',
-      '.dtb-brain-focuschip:hover{background:rgba(122,162,247,.26);border-color:#7aa2f7}',
-      '.dtb-brain-focuschip.on{border-color:#5ef0c8;background:rgba(94,240,200,.22);color:#eafff8;font-weight:600}',
-      '.dtb-brain-focuschip.hub{border-color:rgba(110,214,255,.55);background:rgba(60,150,200,.18)}',
-      '.dtb-brain-focusbar-empty{padding:0 6px;font-size:11px;line-height:22px;color:#7d9aa8}',
-      /* 层层筛选：当前链上的每一级可点开该级候选，最后一颗是「下一级」。 */
-      '.dtb-brain-focuschip.next{border-style:dashed;border-color:rgba(94,240,200,.45);background:rgba(94,240,200,.06);color:#bff7ea}',
-      '.dtb-brain-focuschip.next.open{border-style:solid;border-color:#5ef0c8;background:rgba(94,240,200,.22)}',
-      '.dtb-brain-focuschip>b{font-weight:500;font-size:10px;opacity:.6;margin-left:5px}',
-      '.dtb-brain-focusmenu{position:absolute;z-index:8;top:calc(100% + 6px);left:8px;min-width:190px;max-width:min(290px,calc(100vw - 40px));max-height:320px;overflow:auto;padding:6px;border:1px solid var(--dtb-glass-edge-top,#38d6fb44);border-radius:10px;background:color-mix(in srgb,var(--dtb-glass-tint,#0b2233) 80%,rgba(4,14,22,.9));backdrop-filter:blur(14px);box-shadow:0 14px 32px rgba(0,0,0,.45)}',
-      '.dtb-brain-focusopt{display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;padding:6px 9px;border:0;border-radius:8px;background:transparent;color:#cfe0ff;font:inherit;font-size:11px;line-height:18px;text-align:left;cursor:pointer}',
-      '.dtb-brain-focusopt:hover{background:rgba(122,162,247,.2)}',
-      '.dtb-brain-focusopt.on{background:rgba(94,240,200,.18);color:#eafff8;font-weight:600}',
-      '.dtb-brain-focusopt>span{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-      '.dtb-brain-focusopt>b{flex:none;font-weight:500;font-size:10px;opacity:.62}',
-      '.dtb-brain-focusempty{padding:5px 8px;font-size:11px;line-height:18px;color:#7d9aa8}',
+      /* 单弹层「搜索 + 面包屑 + 树形直选」一体面板 */
+      '.dtb-brain-focusbar{position:absolute;top:46px;left:218px;z-index:12;display:flex;flex-direction:column;gap:5px;width:min(308px,calc(100% - 232px));max-width:calc(100% - 20px);padding:8px;border:1px solid var(--dtb-glass-edge-top,#38d6fb44);border-radius:12px;background:color-mix(in srgb,var(--dtb-glass-tint,#0b2233) 76%,rgba(4,14,22,.86));backdrop-filter:blur(14px);box-shadow:0 14px 34px rgba(0,0,0,.46);box-sizing:border-box}',
+      '.dtb-brain-focusbar.compact{left:48px;width:min(308px,calc(100% - 60px))}',
+      '.dtb-brain-focushead{display:flex;align-items:center;gap:6px;padding:0 8px;height:28px;border:1px solid rgba(110,214,255,.28);border-radius:8px;background:rgba(3,12,22,.55);transition:border-color .15s}',
+      '.dtb-brain-focushead:focus-within{border-color:#5ef0c8;box-shadow:0 0 0 2px rgba(94,240,200,.14)}',
+      '.dtb-brain-focussearch-icon{flex:none;font-size:13px;color:#7fb7cf;line-height:1}',
+      '.dtb-brain-focussearch{flex:1 1 auto;min-width:0;border:0;outline:0;background:transparent;color:#e9fbff;font:inherit;font-size:11.5px;line-height:20px;padding:0}',
+      '.dtb-brain-focussearch::placeholder{color:#7ba2b5}',
+      '.dtb-brain-focussearch-clear{flex:none;width:18px;height:18px;padding:0;border:0;border-radius:50%;background:rgba(148,163,184,.16);color:#cfe8f5;font:inherit;font-size:12px;line-height:18px;cursor:pointer;display:flex;align-items:center;justify-content:center}',
+      '.dtb-brain-focussearch-clear:hover{background:rgba(148,163,184,.32);color:#fff}',
+      '.dtb-brain-focuscrumb{display:flex;align-items:center;flex-wrap:wrap;gap:2px;padding:2px 4px 4px;border-bottom:1px solid rgba(122,162,247,.16);font-size:10.5px;line-height:18px}',
+      '.dtb-brain-focuscrumb-item{display:inline-flex;align-items:center;gap:2px;min-width:0;max-width:100%}',
+      '.dtb-brain-focuscrumb-sep{color:#6f93a8;font-size:10px;padding:0 1px;flex:none}',
+      '.dtb-brain-focuscrumb-btn{border:0;background:transparent;padding:0 4px;border-radius:5px;color:#9fc7dd;font:inherit;font-size:10.5px;line-height:18px;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}',
+      '.dtb-brain-focuscrumb-btn:hover{background:rgba(122,162,247,.2);color:#fff}',
+      '.dtb-brain-focuscrumb-btn.on{color:#5ef0c8;font-weight:600}',
+      '.dtb-brain-focuslist{display:flex;flex-direction:column;gap:2px;max-height:min(316px,48vh);overflow-y:auto;overflow-x:hidden;padding-right:2px;scrollbar-width:thin}',
+      '.dtb-brain-focusrow{display:flex;align-items:center;gap:5px;min-height:28px;padding:4px 8px;border:1px solid transparent;border-radius:8px;color:#d6e9ff;font-size:11.5px;line-height:18px;cursor:pointer;box-sizing:border-box;user-select:none;transition:background .12s,border-color .12s}',
+      '.dtb-brain-focusrow:hover,.dtb-brain-focusrow.hi{background:rgba(122,162,247,.18)}',
+      '.dtb-brain-focusrow.on{background:rgba(94,240,200,.18);border-color:rgba(94,240,200,.42);color:#eafff8;font-weight:600}',
+      '.dtb-brain-focusrow.on.hi{background:rgba(94,240,200,.26)}',
+      '.dtb-brain-focusrow.hub{margin-bottom:2px;border-bottom-color:rgba(110,214,255,.16)}',
+      '.dtb-brain-focusrow.other{margin-top:2px;border-top:1px dashed rgba(110,214,255,.18);border-radius:7px}',
+      '.dtb-brain-focusrow-lead{flex:none;width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;font-size:11px;color:#6fe7ff;opacity:.9}',
+      '.dtb-brain-focustoggle{flex:none;width:18px;height:18px;padding:0;border:0;border-radius:5px;background:transparent;color:#8bb9d4;font-size:10px;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:transform .14s ease,background .12s,color .12s}',
+      '.dtb-brain-focustoggle:hover{background:rgba(122,162,247,.26);color:#fff}',
+      '.dtb-brain-focustoggle.open{transform:rotate(90deg);color:#5ef0c8}',
+      '.dtb-brain-focustoggle-pad{flex:none;width:18px;height:18px}',
+      '.dtb-brain-focusrun{flex:none;width:6px;height:6px;border-radius:50%;background:#34d399;box-shadow:0 0 7px rgba(52,211,153,.9)}',
+      '.dtb-brain-focusrow-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px}',
+      '.dtb-brain-focusname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.dtb-brain-focuspath{font-size:10px;line-height:13px;color:#7ea2b8;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.dtb-brain-focuscount{flex:none;font-weight:500;font-size:10px;line-height:16px;padding:0 5px;border-radius:999px;background:rgba(122,162,247,.14);color:#9ec5e0;font-variant-numeric:tabular-nums}',
+      '.dtb-brain-focusrow.on .dtb-brain-focuscount{background:rgba(94,240,200,.2);color:#c8fff0}',
+      '.dtb-brain-focuscheck{flex:none;font-size:11px;color:#5ef0c8;font-weight:700;margin-left:1px}',
+      '.dtb-brain-focusempty{padding:12px 8px;text-align:center;font-size:11px;line-height:18px;color:#7d9aa8}',
+      '.dtb-brain-focusfoot{display:flex;align-items:center;justify-content:space-between;padding:4px 4px 1px;border-top:1px solid rgba(122,162,247,.14);font-size:9.5px;line-height:13px;color:#6f93a8;letter-spacing:.2px}',
       /* 搜索框默认收起成一颗图标，点一下才展开输入。 */
       '.dtb-neural-search-toggle{position:absolute;top:10px;left:10px;z-index:4;box-sizing:border-box;width:30px;height:30px;padding:0;display:flex;align-items:center;justify-content:center;border:1px solid #38dfff99;border-radius:16px;background:#06182cba;box-shadow:0 0 12px #2be8ff20,inset 0 0 8px #25d9ff09;color:#e9fbff;font-size:16px;line-height:1;cursor:pointer}',
       '.dtb-neural-search-toggle:hover{border-color:#5ef0c8;box-shadow:0 0 16px #5ef0c833}',
       '.dtb-neural-search-toggle.on{border-color:#ad71ff;background:rgba(155,113,255,.22);box-shadow:0 0 14px #9b71ff44}',
       '.dtb-neural-search-icon{padding:0 2px;font-size:15px;opacity:.85}',
       '@container(max-width:760px){.dtb-neural-search-toggle{top:8px;left:8px;width:28px;height:28px}}',
-      '@container(max-width:760px){.dtb-neural-search,.skin-neural .dtb-neural-search{width:min(150px,calc(100% - 130px))}.dtb-brain-focustrigger,.skin-neural .dtb-brain-focustrigger{height:28px;max-width:132px;padding:0 8px}.dtb-brain-todaytrigger,.skin-neural .dtb-brain-todaytrigger{width:28px;height:28px}.dtb-brain-focusbar{left:8px;right:8px;top:80px;max-width:none}.dtb-brain-focuschip{max-width:110px;padding:0 8px}}',
+      '@container(max-width:760px){.dtb-neural-search,.skin-neural .dtb-neural-search{width:min(150px,calc(100% - 130px))}.dtb-brain-focustrigger,.skin-neural .dtb-brain-focustrigger{height:28px;max-width:128px;padding:0 8px}.dtb-brain-focusreset{height:28px;width:22px}.dtb-brain-todaytrigger,.skin-neural .dtb-brain-todaytrigger{width:28px;height:28px}.dtb-brain-focusbar{left:8px;right:auto;top:80px;width:min(300px,calc(100% - 16px));max-width:none}}',
       '@container(max-width:760px){.dtb-brain-toprow{left:8px;top:44px;max-width:calc(100% - 16px)}.dtb-brain-toprow.compact,.dtb-brain-focusbar.compact{left:8px;max-width:none}}',
       '.dtb-brain.has-detail .dtb-brain-metrics{right:346px}',
       '.dtb-brain-metric{min-width:66px;padding:0 14px;display:flex;flex-direction:column;gap:3px}',
@@ -4091,27 +4588,69 @@ window.__ModuleLoader__.load({
       '.dtb-brain .dtb-brain-cards .dtb-ingress-pick:hover:not(:disabled){background:rgba(120,210,240,.18)!important;border-color:rgba(120,226,255,.5)!important}',
       '.dtb-brain .dtb-brain-cards .dtb-pending .dtb-src-time,.dtb-brain .dtb-brain-cards .dtb-pending .dtb-src-key{color:rgba(200,226,238,.62)}',
       '.dtb-brain .dtb-brain-cards .dtb-pending .dtb-src-name{color:#9fd8ec}',
-      '.dtb-pending-picker{margin-top:8px;padding:9px 10px;border-radius:10px;border:1px solid var(--dtb-glass-edge-top,rgba(120,210,240,.34));background:color-mix(in srgb,var(--dtb-glass-tint,#0b2233) 64%,rgba(4,14,22,.78));backdrop-filter:blur(12px);display:flex;flex-direction:column;gap:8px;font-size:11px;color:#dff2fb}',
+      '.dtb-pending-picker{margin-top:8px;padding:10px;border-radius:10px;border:1px solid var(--dtb-glass-edge-top,rgba(120,210,240,.34));background:color-mix(in srgb,var(--dtb-glass-tint,#0b2233) 72%,rgba(4,14,22,.84));backdrop-filter:blur(12px);display:flex;flex-direction:column;gap:8px;font-size:11px;color:#dff2fb}',
+      '.dtb-pending-modebar{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:2px;border-radius:8px;background:rgba(3,12,22,.5);border:1px solid rgba(110,214,255,.2)}',
+      '.dtb-pending-modebtn{height:24px;padding:0 8px;border:1px solid transparent;border-radius:6px;background:transparent;color:#9fc7dd;font:inherit;font-size:11px;font-weight:500;cursor:pointer;transition:background .12s,border-color .12s,color .12s}',
+      '.dtb-pending-modebtn:hover{background:rgba(122,162,247,.16);color:#eef9ff}',
+      '.dtb-pending-modebtn.on{background:rgba(94,240,200,.2);border-color:rgba(94,240,200,.52);color:#eafff8;font-weight:600}',
+      '.dtb-pending-modebtn.create.on{background:rgba(251,191,36,.2);border-color:rgba(251,191,36,.58);color:#fffbeb}',
       '.dtb-pending-picker-sec{display:flex;flex-direction:column;gap:5px}',
       '.dtb-pending-picker-row{display:flex;align-items:center;justify-content:space-between;gap:6px}',
-      '.dtb-pending-picker-lbl{font-size:10px;font-weight:600;color:rgba(186,230,253,.78);letter-spacing:.04em}',
-      '.dtb-pending-chipbar{display:flex;flex-wrap:wrap;align-items:center;gap:5px}',
-      '.dtb-pending-chipbar .dtb-brain-focuschip{max-width:142px;height:24px;line-height:22px;padding:0 9px;font-size:11px}',
-      '.dtb-pending-chipbar .dtb-brain-focuschip.create{border-style:dashed;border-color:rgba(251,191,36,.52);background:rgba(251,191,36,.08);color:#fde68a}',
-      '.dtb-pending-chipbar .dtb-brain-focuschip.create.on{border-style:solid;border-color:#fbbf24;background:rgba(251,191,36,.22);color:#fffbeb}',
-      '.dtb-pending-chipmenu{margin-top:2px;max-height:190px;overflow:auto;padding:5px;border:1px solid var(--dtb-glass-edge-top,rgba(56,214,251,.32));border-radius:9px;background:color-mix(in srgb,var(--dtb-glass-tint,#0b2233) 82%,rgba(4,14,22,.92));box-shadow:0 8px 20px rgba(0,0,0,.35);display:flex;flex-direction:column;gap:2px}',
-      '.dtb-pending-chipmenu .dtb-brain-focusopt{padding:5px 8px;font-size:11px;line-height:17px}',
-      '.dtb-pending-picker-input{width:100%;box-sizing:border-box;height:26px;padding:0 8px;border-radius:7px;border:1px solid rgba(134,204,226,.3);background:rgba(3,14,24,.78);color:#eef9ff;font:inherit;font-size:11px;outline:none}',
-      '.dtb-pending-picker-input:focus{border-color:rgba(95,222,236,.75)}',
+      '.dtb-pending-picker-lbl{font-size:10.5px;font-weight:600;color:rgba(186,230,253,.84);letter-spacing:.03em}',
+      '.dtb-pending-picker-badge{font-size:10px;line-height:16px;padding:0 6px;border-radius:999px;background:rgba(110,214,255,.14);color:#9cdff2;font-variant-numeric:tabular-nums}',
+      '.dtb-pending-picked{display:flex;align-items:center;gap:6px;padding:4px 8px;border-radius:7px;background:rgba(94,240,200,.12);border:1px solid rgba(94,240,200,.34);color:#d7fff3;font-size:10.5px;line-height:16px}',
+      '.dtb-pending-picked-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.dtb-pending-picked-clear{flex:none;border:0;background:transparent;color:#9cdff2;font:inherit;font-size:12px;line-height:1;padding:0 2px;cursor:pointer}',
+      '.dtb-pending-picked-clear:hover{color:#fff}',
+      '.dtb-pending-searchwrap{display:flex;align-items:center;gap:5px;height:26px;padding:0 8px;border-radius:7px;border:1px solid rgba(134,204,226,.28);background:rgba(3,14,24,.68);transition:border-color .14s}',
+      '.dtb-pending-searchwrap:focus-within{border-color:#5ef0c8;box-shadow:0 0 0 2px rgba(94,240,200,.12)}',
+      '.dtb-pending-searchwrap>span{flex:none;font-size:12px;color:#7fb7cf;line-height:1}',
+      '.dtb-pending-search{flex:1 1 auto;min-width:0;border:0;outline:0;background:transparent;color:#eef9ff;font:inherit;font-size:11px;padding:0}',
+      '.dtb-pending-search::placeholder{color:#7ba2b5}',
+      '.dtb-pending-search-clear{flex:none;width:16px;height:16px;border:0;border-radius:50%;background:rgba(148,163,184,.18);color:#d9eef8;font:inherit;font-size:11px;line-height:16px;padding:0;cursor:pointer;display:flex;align-items:center;justify-content:center}',
+      '.dtb-pending-search-clear:hover{background:rgba(148,163,184,.34);color:#fff}',
+      '.dtb-pending-tree,.dtb-pending-sesslist{display:flex;flex-direction:column;gap:2px;max-height:168px;overflow-y:auto;overflow-x:hidden;padding:4px;border:1px solid rgba(110,214,255,.22);border-radius:8px;background:rgba(3,12,22,.48);scrollbar-width:thin}',
+      '.dtb-pending-sesslist{max-height:148px}',
+      '.dtb-pending-row{display:flex;align-items:center;gap:5px;min-height:26px;padding:3px 7px;border:1px solid transparent;border-radius:7px;color:#d6e9ff;font-size:11px;line-height:17px;cursor:pointer;box-sizing:border-box;user-select:none;transition:background .12s,border-color .12s}',
+      '.dtb-pending-row:hover{background:rgba(122,162,247,.18)}',
+      '.dtb-pending-row.on{background:rgba(94,240,200,.18);border-color:rgba(94,240,200,.45);color:#eafff8;font-weight:600}',
+      '.dtb-pending-row.virtual{color:#9fc7dd}',
+      '.dtb-pending-row.new-sess{color:#bff7ea;border-bottom-color:rgba(110,214,255,.14)}',
+      '.dtb-pending-toggle{flex:none;width:16px;height:16px;padding:0;border:0;border-radius:4px;background:transparent;color:#8bb9d4;font-size:9.5px;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:transform .14s ease,background .12s,color .12s}',
+      '.dtb-pending-toggle:hover{background:rgba(122,162,247,.26);color:#fff}',
+      '.dtb-pending-toggle.open{transform:rotate(90deg);color:#5ef0c8}',
+      '.dtb-pending-toggle-pad{flex:none;width:16px;height:16px}',
+      '.dtb-pending-row-lead{flex:none;width:16px;height:16px;display:inline-flex;align-items:center;justify-content:center;font-size:11px;color:#5ef0c8;font-weight:700}',
+      '.dtb-pending-run{flex:none;width:6px;height:6px;border-radius:50%;background:#34d399;box-shadow:0 0 6px rgba(52,211,153,.9)}',
+      '.dtb-pending-row-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px}',
+      '.dtb-pending-row-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.dtb-pending-row-sub{font-size:9.5px;line-height:12px;color:#7ea2b8;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.dtb-pending-row-meta{flex:none;font-size:9.5px;line-height:15px;padding:0 5px;border-radius:999px;background:rgba(122,162,247,.14);color:#9ec5e0;font-variant-numeric:tabular-nums}',
+      '.dtb-pending-row.on .dtb-pending-row-meta{background:rgba(94,240,200,.2);color:#c8fff0}',
+      '.dtb-pending-row-check{flex:none;font-size:11px;color:#5ef0c8;font-weight:700}',
+      '.dtb-pending-empty{padding:8px 6px;text-align:center;font-size:10.5px;color:#7d9aa8}',
+      '.dtb-pending-picker-input{width:100%;box-sizing:border-box;height:27px;padding:0 8px;border-radius:7px;border:1px solid rgba(134,204,226,.3);background:rgba(3,14,24,.78);color:#eef9ff;font:inherit;font-size:11px;outline:none}',
+      '.dtb-pending-picker-input:focus{border-color:#5ef0c8;box-shadow:0 0 0 2px rgba(94,240,200,.12)}',
       '.dtb-pending-picker-hint{font-size:10px;color:rgba(186,230,253,.66);word-break:break-all;line-height:1.35}',
       '.dtb-pending-picker-err{font-size:10px;color:#fca5a5}',
-      '.dtb-pending-picker-foot{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin-top:2px}',
+      '.dtb-pending-picker-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:2px;padding-top:4px;border-top:1px solid rgba(110,214,255,.14)}',
+      '.dtb-pending-picker-summary{flex:1 1 auto;min-width:0;font-size:10px;color:#9fc7dd;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.dtb-pending-picker-btns{flex:none;display:flex;align-items:center;gap:6px}',
       '.dtb-theme-app .dtb-pending-picker{background:var(--dtb-card,#fff);border-color:var(--dtb-ink,#1e293b);color:var(--dtb-ink,#1e293b);backdrop-filter:none;-webkit-backdrop-filter:none}',
-      '.dtb-theme-app .dtb-pending-picker-lbl,.dtb-theme-app .dtb-pending-picker-hint{color:var(--dtb-ink-2,#475569)}',
-      '.dtb-theme-app .dtb-pending-chipbar .dtb-brain-focuschip.create{background:var(--dtb-paper-deep,#f8fafc);border-color:var(--dtb-ink,#1e293b);color:var(--dtb-ink,#1e293b)}',
-      '.dtb-theme-app .dtb-pending-chipbar .dtb-brain-focuschip.create.on{background:var(--dtb-accent,#fbbf24);color:var(--dtb-ink,#0f172a)}',
-      '.dtb-theme-app .dtb-pending-chipmenu{background:var(--dtb-card,#fff);border-color:var(--dtb-ink,#1e293b);box-shadow:var(--dtb-shadow-sm)}',
-      '.dtb-theme-app .dtb-pending-picker-input{background:#fff;border-color:var(--dtb-ink-3,#cbd5e1);color:var(--dtb-ink,#0f172a)}',
+      '.dtb-theme-app .dtb-pending-modebar{background:var(--dtb-paper,#FFF7E8);border-color:var(--dtb-ink,#1e293b)}',
+      '.dtb-theme-app .dtb-pending-modebtn{color:var(--dtb-ink-2,#475569)}',
+      '.dtb-theme-app .dtb-pending-modebtn.on{background:var(--dtb-tint-teal,#b2f5ea);border-color:var(--dtb-ink,#1e293b);color:var(--dtb-ink,#0f172a)}',
+      '.dtb-theme-app .dtb-pending-modebtn.create.on{background:var(--dtb-accent,#fbbf24);border-color:var(--dtb-ink,#1e293b);color:var(--dtb-ink,#0f172a)}',
+      '.dtb-theme-app .dtb-pending-picker-lbl,.dtb-theme-app .dtb-pending-picker-hint,.dtb-theme-app .dtb-pending-picker-summary,.dtb-theme-app .dtb-pending-row-sub,.dtb-theme-app .dtb-pending-empty{color:var(--dtb-ink-2,#475569)}',
+      '.dtb-theme-app .dtb-pending-picked{background:var(--dtb-paper-deep,#f8fafc);border-color:var(--dtb-ink,#1e293b);color:var(--dtb-ink,#0f172a)}',
+      '.dtb-theme-app .dtb-pending-picked-clear,.dtb-theme-app .dtb-pending-toggle,.dtb-theme-app .dtb-pending-row-lead,.dtb-theme-app .dtb-pending-row-check{color:var(--dtb-ink,#0f172a)}',
+      '.dtb-theme-app .dtb-pending-searchwrap,.dtb-theme-app .dtb-pending-picker-input{background:#fff;border-color:var(--dtb-ink,#1e293b);color:var(--dtb-ink,#0f172a)}',
+      '.dtb-theme-app .dtb-pending-search{color:var(--dtb-ink,#0f172a)}',
+      '.dtb-theme-app .dtb-pending-tree,.dtb-theme-app .dtb-pending-sesslist{background:var(--dtb-paper,#fff);border-color:var(--dtb-ink,#1e293b)}',
+      '.dtb-theme-app .dtb-pending-row{color:var(--dtb-ink,#0f172a)}',
+      '.dtb-theme-app .dtb-pending-row:hover{background:var(--dtb-paper-deep,#f1f5f9)}',
+      '.dtb-theme-app .dtb-pending-row.on{background:var(--dtb-tint-teal,#b2f5ea);border-color:var(--dtb-ink,#1e293b);color:var(--dtb-ink,#0f172a)}',
+      '.dtb-theme-app .dtb-pending-row-meta,.dtb-theme-app .dtb-pending-picker-badge{background:var(--dtb-paper-deep,#e2e8f0);color:var(--dtb-ink-2,#334155)}',
       '.dtb-brain .dtb-ingress-input{background:rgba(3,17,28,.24)!important;border:1px solid rgba(134,204,226,.24)!important;border-radius:9px!important;color:#edf8ff;font-family:inherit;font-size:13px;box-shadow:inset 0 1px 2px rgba(0,0,0,.06)}.dtb-brain :is(.dtb-ingress-input,.dtb-brain-follow-input)::placeholder{color:rgba(207,229,240,.58)}.dtb-brain :is(.dtb-ingress-input,.dtb-brain-follow-input):focus{border-color:rgba(95,222,236,.7)!important;box-shadow:0 0 0 2px rgba(95,222,236,.08)}',
       '.dtb-brain :is(.dtb-ingress-send,.dtb-brain-follow-send){height:34px;border:1px solid rgba(100,217,233,.4)!important;border-radius:9px;background:rgba(67,191,208,.13)!important;color:#bcf4fa!important}.dtb-brain .dtb-brain-replybox-head{border-bottom-color:var(--dtb-glass-edge)}.dtb-brain .dtb-brain-chain>.dtb-brain-side-label{background:transparent!important;backdrop-filter:none!important}',
       /* 追问框的玻璃边：外圈是遮罩裁出的 1px 渐变描边（左上冷白 → 右下淡紫），
@@ -4221,25 +4760,29 @@ window.__ModuleLoader__.load({
       '.dtb-theme-app .dtb-brain-skin-layer{background-color:var(--dtb-paper)!important;background-image:radial-gradient(rgba(29,27,58,.10) 1.1px,transparent 1.2px),radial-gradient(circle at 50% 40%,rgba(255,255,255,.9) 0,rgba(255,247,232,0) 64%)!important;background-size:22px 22px,100% 100%!important;opacity:1!important}',
       '.dtb-theme-app .dtb-brain-skin-layer:before{display:none!important}',
       '.dtb-theme-app .dtb-brain-skin-layer:after{display:none!important}',
-      '.dtb-theme-app .dtb-neural-search,.dtb-theme-app .dtb-neural-search-toggle,.dtb-theme-app .dtb-brain-focustrigger,.dtb-theme-app .dtb-brain-todaytrigger{border:var(--dtb-border-w) solid var(--dtb-ink)!important;background:var(--dtb-card)!important;box-shadow:var(--dtb-shadow-sm)!important;color:var(--dtb-ink)!important;border-radius:var(--dtb-radius-sm)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}',
+      '.dtb-theme-app .dtb-neural-search,.dtb-theme-app .dtb-neural-search-toggle,.dtb-theme-app .dtb-brain-focustrigger,.dtb-theme-app .dtb-brain-focusreset,.dtb-theme-app .dtb-brain-todaytrigger{border:var(--dtb-border-w) solid var(--dtb-ink)!important;background:var(--dtb-card)!important;box-shadow:var(--dtb-shadow-sm)!important;color:var(--dtb-ink)!important;border-radius:var(--dtb-radius-sm)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}',
+      '.dtb-theme-app .dtb-brain-focustrigger.has-reset{border-top-right-radius:0!important;border-bottom-right-radius:0!important;border-right:0!important}',
+      '.dtb-theme-app .dtb-brain-focusreset{border-top-left-radius:0!important;border-bottom-left-radius:0!important}',
       '.dtb-theme-app .dtb-neural-search{border-radius:999px!important}',
       '.dtb-theme-app .dtb-neural-search-toggle{border-radius:50%!important}',
       '.dtb-theme-app .dtb-neural-search-toggle.on{background:var(--dtb-tint-teal)!important;border-color:var(--dtb-ink)!important}',
       '.dtb-theme-app .dtb-neural-search input{color:var(--dtb-ink)!important}.dtb-theme-app .dtb-neural-search input::placeholder{color:var(--dtb-ink-3)!important}.dtb-theme-app .dtb-neural-search>span,.dtb-theme-app .dtb-neural-search button{color:var(--dtb-ink-2)!important}',
-      '.dtb-theme-app .dtb-brain-focustrigger:hover,.dtb-theme-app .dtb-neural-search-toggle:hover,.dtb-theme-app .dtb-brain-todaytrigger:hover{background:var(--dtb-paper-deep)!important;border-color:var(--dtb-ink)!important}',
+      '.dtb-theme-app .dtb-brain-focustrigger:hover,.dtb-theme-app .dtb-brain-focusreset:hover,.dtb-theme-app .dtb-neural-search-toggle:hover,.dtb-theme-app .dtb-brain-todaytrigger:hover{background:var(--dtb-paper-deep)!important;border-color:var(--dtb-ink)!important}',
       '.dtb-theme-app .dtb-brain-focustrigger.on,.dtb-theme-app .dtb-brain-todaytrigger.on{background:var(--dtb-accent)!important;border-color:var(--dtb-ink)!important;color:var(--dtb-ink)!important;box-shadow:var(--dtb-shadow-sm)!important}',
       '.dtb-theme-app .dtb-brain-focusbar{border:var(--dtb-border-w) solid var(--dtb-ink)!important;background:var(--dtb-card)!important;box-shadow:var(--dtb-shadow)!important;border-radius:var(--dtb-radius)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}',
-      '.dtb-theme-app .dtb-brain-focusbar-label{color:var(--dtb-ink-2)!important;font-family:var(--dtb-font-display)!important;font-weight:800!important}',
-      '.dtb-theme-app .dtb-brain-focuschip{border:var(--dtb-border-w) solid var(--dtb-ink)!important;background:var(--dtb-card)!important;color:var(--dtb-ink)!important;border-radius:999px!important;box-shadow:2px 2px 0 var(--dtb-ink)!important}',
-      '.dtb-theme-app .dtb-brain-focuschip:hover{background:var(--dtb-paper-deep)!important}',
-      '.dtb-theme-app .dtb-brain-focuschip.on{background:var(--dtb-accent)!important;border-color:var(--dtb-ink)!important;color:var(--dtb-ink)!important;box-shadow:var(--dtb-shadow-sm)!important}',
-      '.dtb-theme-app .dtb-brain-focuschip.next{border-style:dashed!important;background:var(--dtb-paper-deep)!important;box-shadow:2px 2px 0 var(--dtb-ink)!important}',
-      '.dtb-theme-app .dtb-brain-focuschip.next.open{border-style:solid!important;background:var(--dtb-tint-teal)!important}',
-      '.dtb-theme-app .dtb-brain-focusmenu{border:var(--dtb-border-w) solid var(--dtb-ink)!important;background:var(--dtb-card)!important;box-shadow:var(--dtb-shadow)!important;border-radius:var(--dtb-radius)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}',
-      '.dtb-theme-app .dtb-brain-focusopt{color:var(--dtb-ink)!important;font-weight:700}',
-      '.dtb-theme-app .dtb-brain-focusopt:hover{background:var(--dtb-paper-deep)!important}',
-      '.dtb-theme-app .dtb-brain-focusopt.on{background:var(--dtb-tint-teal)!important;color:var(--dtb-ink)!important}',
-      '.dtb-theme-app .dtb-brain-focusempty{color:var(--dtb-ink-3)!important}',
+      '.dtb-theme-app .dtb-brain-focushead{border:1.5px solid var(--dtb-ink)!important;background:var(--dtb-paper)!important}',
+      '.dtb-theme-app .dtb-brain-focussearch,.dtb-theme-app .dtb-brain-focussearch-icon{color:var(--dtb-ink)!important}',
+      '.dtb-theme-app .dtb-brain-focussearch::placeholder{color:var(--dtb-ink-3)!important}',
+      '.dtb-theme-app .dtb-brain-focuscrumb{border-bottom-color:var(--dtb-rule)!important}',
+      '.dtb-theme-app .dtb-brain-focuscrumb-btn{color:var(--dtb-ink-2)!important}',
+      '.dtb-theme-app .dtb-brain-focuscrumb-btn:hover{background:var(--dtb-paper-deep)!important;color:var(--dtb-ink)!important}',
+      '.dtb-theme-app .dtb-brain-focuscrumb-btn.on{color:var(--dtb-accent-2)!important}',
+      '.dtb-theme-app .dtb-brain-focusrow{color:var(--dtb-ink)!important;font-weight:600}',
+      '.dtb-theme-app .dtb-brain-focusrow:hover,.dtb-theme-app .dtb-brain-focusrow.hi{background:var(--dtb-paper-deep)!important}',
+      '.dtb-theme-app .dtb-brain-focusrow.on{background:var(--dtb-tint-teal)!important;border-color:var(--dtb-ink)!important;color:var(--dtb-ink)!important}',
+      '.dtb-theme-app .dtb-brain-focustoggle,.dtb-theme-app .dtb-brain-focusrow-lead,.dtb-theme-app .dtb-brain-focuspath,.dtb-theme-app .dtb-brain-focusfoot,.dtb-theme-app .dtb-brain-focusempty{color:var(--dtb-ink-2)!important}',
+      '.dtb-theme-app .dtb-brain-focuscount{background:var(--dtb-paper-deep)!important;color:var(--dtb-ink-2)!important}',
+      '.dtb-theme-app .dtb-brain-focuscheck{color:var(--dtb-ink)!important}',
       '.dtb-theme-app .dtb-brain-metrics{border:var(--dtb-border-w) solid var(--dtb-ink)!important;background:var(--dtb-card)!important;box-shadow:var(--dtb-shadow-lg)!important;border-radius:var(--dtb-radius)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;transform:rotate(-.8deg)}',
       '.dtb-theme-app .dtb-brain-metric+.dtb-brain-metric{border-left:var(--dtb-border-w) solid var(--dtb-ink)!important}',
       '.dtb-theme-app .dtb-brain-metric strong{color:var(--dtb-accent-2)!important;font-family:var(--dtb-font-display)!important;font-weight:800!important}',
@@ -4860,8 +5403,10 @@ window.__ModuleLoader__.load({
       '.dtb-jarvis-set-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:2px}',
       '.dtb-jarvis-focus-wrap{display:inline-flex;align-items:center}',
       '.dtb-jarvis-focus-wrap .dtb-brain-focustrigger{height:24px;padding:0 8px;font-size:11px;border-radius:999px}',
-      '.dtb-jarvis-shell>.dtb-brain-focusbar{position:absolute;top:46px;right:14px;left:auto;z-index:26;max-width:min(520px,calc(100% - 28px))}',
-      '.dtb-jarvis-shell.compact>.dtb-brain-focusbar{top:38px;left:10px;right:auto;max-width:calc(100% - 20px)}',
+      '.dtb-jarvis-focus-wrap .dtb-brain-focustrigger.has-reset{border-top-right-radius:0;border-bottom-right-radius:0;padding-right:7px}',
+      '.dtb-jarvis-focus-wrap .dtb-brain-focusreset{height:24px;width:22px;font-size:12px;border-radius:0 999px 999px 0}',
+      '.dtb-jarvis-shell>.dtb-brain-focusbar{position:absolute;top:46px;right:14px;left:auto;z-index:26;width:min(308px,calc(100% - 28px));max-width:calc(100% - 28px)}',
+      '.dtb-jarvis-shell.compact>.dtb-brain-focusbar{top:38px;left:10px;right:auto;width:min(290px,calc(100% - 20px));max-width:calc(100% - 20px)}',
       '.dtb-jarvis-backdrop.bg-sync .dtb-jarvis-head,.dtb-jarvis-backdrop.bg-sync .dtb-jarvis-mini-bar{background:linear-gradient(to bottom,rgba(4,14,24,.34),transparent);border-bottom-color:var(--dtb-glass-edge,rgba(172,220,240,.2))}',
       '.dtb-jarvis-backdrop.bg-sync .dtb-jarvis-legend,.dtb-jarvis-backdrop.bg-sync .dtb-jarvis-card{background:var(--dtb-glass-dense-tint,rgba(6,18,28,.45));border-color:var(--dtb-glass-edge,rgba(172,220,240,.22));backdrop-filter:blur(12px)}',
       '.dtb-theme-app .dtb-jarvis-backdrop.bg-sync{background:rgba(8,16,28,.78)!important;backdrop-filter:blur(12px)}',
@@ -4979,7 +5524,7 @@ window.__ModuleLoader__.load({
       '.dtb-jarvis-composer-host .dtb-brain-composer .dtb-ingress-result{display:none!important}',
       '@media (max-width:780px){.dtb-jarvis-head{padding-right:18px}.dtb-jarvis-side-col{width:100%;min-width:0}.dtb-jarvis-core-caption{display:none}}',
       /* 笔记本分栏/小画布自适应：按 .dtb-brain-map 自身实际宽度触发，避免固定 padding-right 与 left:218px 撞车 */
-      '@container dtb-map (max-width:560px){.dtb-jarvis-mini-bar{padding:42px 10px 4px 10px;padding-right:10px;gap:5px}.dtb-jarvis-head{padding:42px 12px 8px 12px;flex-wrap:wrap;gap:6px}.dtb-jarvis-settings{top:44px;right:10px;width:min(244px,calc(100% - 20px));max-height:calc(100% - 54px);padding:10px 11px;gap:7px}.dtb-jarvis-legend{left:8px;right:8px;top:4px;gap:6px;padding:3px 7px;font-size:9px}.dtb-jarvis-side-col{width:min(210px,calc(100% - 16px));min-width:0}.dtb-brain-toprow,.dtb-brain-toprow.compact{left:10px;top:44px;max-width:calc(100% - 20px)}.dtb-brain-focusbar,.dtb-brain-focusbar.compact{left:10px;top:78px;max-width:calc(100% - 20px)}.dtb-brain-bgwrap{min-width:0!important;width:min(240px,calc(100% - 20px));max-height:calc(100% - 56px)}}',
+      '@container dtb-map (max-width:560px){.dtb-jarvis-mini-bar{padding:42px 10px 4px 10px;padding-right:10px;gap:5px}.dtb-jarvis-head{padding:42px 12px 8px 12px;flex-wrap:wrap;gap:6px}.dtb-jarvis-settings{top:44px;right:10px;width:min(244px,calc(100% - 20px));max-height:calc(100% - 54px);padding:10px 11px;gap:7px}.dtb-jarvis-legend{left:8px;right:8px;top:4px;gap:6px;padding:3px 7px;font-size:9px}.dtb-jarvis-side-col{width:min(210px,calc(100% - 16px));min-width:0}.dtb-brain-toprow,.dtb-brain-toprow.compact{left:10px;top:44px;max-width:calc(100% - 20px)}.dtb-brain-focusbar,.dtb-brain-focusbar.compact{left:10px;top:78px;width:min(300px,calc(100% - 20px));max-width:calc(100% - 20px)}.dtb-brain-bgwrap{min-width:0!important;width:min(240px,calc(100% - 20px));max-height:calc(100% - 56px)}}',
       '@media (max-height:780px){.dtb-jarvis-settings{gap:6px;padding:9px 11px;max-height:calc(100% - 54px)}}',
       '.dtb-memgraph{position:absolute;inset:0;z-index:3;overflow:hidden}',
       '.dtb-memgraph-canvas{display:block;width:100%;height:100%;cursor:grab;touch-action:none}',
@@ -5039,13 +5584,15 @@ window.__ModuleLoader__.load({
       '.dtb-brain.dtb-jv-holo .dtb-map-corner.tr{top:10px;right:10px;border-left:0;border-bottom:0}',
       '.dtb-brain.dtb-jv-holo .dtb-map-corner.bl{bottom:10px;left:10px;border-right:0;border-top:0}',
       '.dtb-brain.dtb-jv-holo .dtb-map-corner.br{bottom:10px;right:10px;border-left:0;border-top:0}',
-      '.dtb-brain.dtb-jv-holo .dtb-brain-tools,.dtb-brain.dtb-jv-holo .dtb-brain-focustrigger,.dtb-brain.dtb-jv-holo .dtb-brain-todaytrigger,.dtb-brain.dtb-jv-holo .dtb-neural-search,.dtb-brain.dtb-jv-holo .dtb-neural-search-toggle,.dtb-brain.dtb-jv-holo .dtb-brain-focusbar{background:rgba(5,16,30,.8);border-color:rgba(var(--jv-accent-rgb),.34);color:var(--jv-text);backdrop-filter:blur(14px) saturate(135%);box-shadow:0 8px 26px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.06)}',
+      '.dtb-brain.dtb-jv-holo .dtb-brain-tools,.dtb-brain.dtb-jv-holo .dtb-brain-focustrigger,.dtb-brain.dtb-jv-holo .dtb-brain-focusreset,.dtb-brain.dtb-jv-holo .dtb-brain-todaytrigger,.dtb-brain.dtb-jv-holo .dtb-neural-search,.dtb-brain.dtb-jv-holo .dtb-neural-search-toggle,.dtb-brain.dtb-jv-holo .dtb-brain-focusbar{background:rgba(5,16,30,.84);border-color:rgba(var(--jv-accent-rgb),.34);color:var(--jv-text);backdrop-filter:blur(14px) saturate(135%);box-shadow:0 8px 26px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.06)}',
       '.dtb-brain.dtb-jv-holo .dtb-brain-tool{color:var(--jv-muted)}',
       '.dtb-brain.dtb-jv-holo .dtb-brain-tool:hover{background:rgba(var(--jv-accent-rgb),.18);color:#fff}',
       '.dtb-brain.dtb-jv-holo .dtb-brain-tool.on,.dtb-brain.dtb-jv-holo .dtb-brain-focustrigger.on,.dtb-brain.dtb-jv-holo .dtb-brain-todaytrigger.on,.dtb-brain.dtb-jv-holo .dtb-neural-search-toggle.on{background:rgba(var(--jv-accent-rgb),.24);border-color:rgba(var(--jv-accent-rgb),.78);color:#fff;box-shadow:0 0 12px rgba(var(--jv-accent-rgb),.28)}',
-      '.dtb-brain.dtb-jv-holo .dtb-brain-focuschip{border-color:rgba(var(--jv-accent-rgb),.28);background:rgba(5,18,34,.72);color:var(--jv-text)}',
-      '.dtb-brain.dtb-jv-holo .dtb-brain-focuschip:hover{border-color:rgba(var(--jv-accent-rgb),.65);color:#fff}',
-      '.dtb-brain.dtb-jv-holo .dtb-brain-focuschip.on{background:rgba(var(--jv-accent-rgb),.26);border-color:rgba(var(--jv-accent-rgb),.85);color:#fff}',
+      '.dtb-brain.dtb-jv-holo .dtb-brain-focushead{border-color:rgba(var(--jv-accent-rgb),.3);background:rgba(3,12,24,.72)}',
+      '.dtb-brain.dtb-jv-holo .dtb-brain-focushead:focus-within{border-color:var(--jv-accent);box-shadow:0 0 0 2px rgba(var(--jv-accent-rgb),.18)}',
+      '.dtb-brain.dtb-jv-holo .dtb-brain-focusrow:hover,.dtb-brain.dtb-jv-holo .dtb-brain-focusrow.hi{background:rgba(var(--jv-accent-rgb),.16);color:#fff}',
+      '.dtb-brain.dtb-jv-holo .dtb-brain-focusrow.on{background:rgba(var(--jv-accent-rgb),.24);border-color:rgba(var(--jv-accent-rgb),.7);color:#fff}',
+      '.dtb-brain.dtb-jv-holo .dtb-brain-focuscrumb-btn.on,.dtb-brain.dtb-jv-holo .dtb-brain-focustoggle.open,.dtb-brain.dtb-jv-holo .dtb-brain-focuscheck{color:var(--jv-hi)}',
       '.dtb-brain.dtb-jv-holo .dtb-jv-mini-seg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin-bottom:4px}',
       '.dtb-brain.dtb-jv-holo .dtb-jv-mini-seg.cols2{grid-template-columns:repeat(2,minmax(0,1fr))}',
       '.dtb-brain.dtb-jv-holo .dtb-jv-mini-pill{padding:4px 5px;border-radius:6px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.04);color:rgba(224,242,254,.8);font-size:10px;cursor:pointer;text-align:center;transition:border-color .14s,background .14s,color .14s}',
@@ -6154,7 +6701,7 @@ window.__ModuleLoader__.load({
         var coreVelX = 0, coreVelY = 0
         var lastHandledResetTick = resetTickRef.current
         var coreManualHold = 0, wsManualHold = 0, toolManualHold = 0
-        var prevActiveMemSig = '', prevActiveWsSig = '', prevActiveToolSig = ''
+        var prevActiveMemSig = '', prevActiveWsSig = '', prevActiveToolSig = '', prevSelWsSig = ''
         var toolRot = 0, skillRot = 0, innerRingRot = 0, tickRot = 0
         // 可自由调节并持久化的 3D 视野状态（左键拖拽平移位置 / 滚轮缩放 / 右键或 Shift+拖拽调 3D 倾角 / 双击复位）
         var CAM_LS_KEY = 'dtb-jarvis-cam.v1'
@@ -6636,9 +7183,15 @@ window.__ModuleLoader__.load({
           var activeWsSpans = []
           var activeWsLabels = []
           var firstActWsIdx = -1
+          var selWsIdx = -1
+          var selWsKey = ''
           for (var awi = 0; awi < wsList.length; awi++) {
             if (wsList[awi] && wsList[awi].active) {
               if (firstActWsIdx < 0) firstActWsIdx = awi
+              if (wsList[awi].selected && selWsIdx < 0) {
+                selWsIdx = awi
+                selWsKey = wsList[awi].wsId || wsList[awi].label || String(awi)
+              }
               activeWsLabels.push(wsList[awi].wsId || wsList[awi].label || String(awi))
               var aCPre = (awi + 0.5) * wSlotPre + 0.15
               if (wsList[awi].running) {
@@ -6646,9 +7199,12 @@ window.__ModuleLoader__.load({
               }
             }
           }
+          if (selWsIdx >= 0) firstActWsIdx = selWsIdx
           var hasActiveWs = activeWsSpans.length > 0
           var activeWsSig = activeWsLabels.join('|')
-          if (activeWsSig && activeWsSig !== prevActiveWsSig && wsManualHold <= 0) wsManualHold = 0
+          if (selWsKey && selWsKey !== prevSelWsSig) wsManualHold = 0
+          else if (activeWsSig && activeWsSig !== prevActiveWsSig && wsManualHold <= 0) wsManualHold = 0
+          prevSelWsSig = selWsKey
           prevActiveWsSig = activeWsSig
 
           var firstActSkillIdx = -1
@@ -7379,7 +7935,7 @@ window.__ModuleLoader__.load({
                 hoverTagDraw = { x: wp.x, y: wp.y, text: (ws.active ? '▌ ' : '▭ ') + ws.label + (chats.length ? ' · ' + chats.length + ' 对话' : ''), rgb: wRgb, fontScale: 1.28 }
               } else if (prefAllWsChats && (frontOnly || ws.active)) {
                 allWsChatTags.push({ x: wp.x, y: wp.y, z: wp.z, text: (ws.active ? '▌ ' : '') + ws.label, rgb: wRgb, active: !!ws.active, isChat: false, fontScale: 1.28 })
-              } else if (!prefAllWsChats && prefLabels && ws.active) {
+              } else if (!prefAllWsChats && (prefLabels || ws.selected) && ws.active) {
                 ctx.save(); ctx.globalCompositeOperation = 'source-over'
                 drawPillTag(wp.x, wp.y, '▌ ' + ws.label, wRgb, true, dpr, false, 1.32)
                 ctx.restore()
@@ -12564,12 +13120,44 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           commitBrainView(fitBrainViewForScene(snap.scene))
         }
       })
-      /* 子脑图候选面板默认收起，点搜索框右侧的按钮才展开。 */
+      /* 子脑图候选面板默认收起，点搜索框右侧的按钮一步展开「搜索 + 树形直选」一体面板。 */
       var _bfmo = useState(false)
       var brainFocusMenuOpen = _bfmo[0], setBrainFocusMenuOpen = _bfmo[1]
-      /* 层层筛选：当前展开的是第几级的候选菜单，-1 = 没展开。 */
-      var _bfml = useState(-1)
-      var brainFocusMenuLevel = _bfml[0], setBrainFocusMenuLevel = _bfml[1]
+      var _bfsq = useState('')
+      var brainFocusSearch = _bfsq[0], setBrainFocusSearch = _bfsq[1]
+      var _bfex = useState({})
+      var brainFocusExpanded = _bfex[0], setBrainFocusExpanded = _bfex[1]
+      var _bfhi = useState(0)
+      var brainFocusHighlight = _bfhi[0], setBrainFocusHighlight = _bfhi[1]
+      var brainFocusSearchRef = useRef(null)
+      var brainFocusListRef = useRef(null)
+      function openBrainFocusMenu() {
+        setBrainFocusSearch('')
+        setBrainFocusExpanded({})
+        setBrainFocusHighlight(0)
+        setBrainFocusMenuOpen(true)
+      }
+      function closeBrainFocusMenu() {
+        setBrainFocusMenuOpen(false)
+        setBrainFocusSearch('')
+        setBrainFocusHighlight(0)
+      }
+      useEffect(function () {
+        if (!brainFocusMenuOpen) return
+        var timer = setTimeout(function () {
+          if (brainFocusSearchRef.current && typeof brainFocusSearchRef.current.focus === 'function') {
+            try { brainFocusSearchRef.current.focus({ preventScroll: true }) } catch (e) { brainFocusSearchRef.current.focus() }
+          }
+        }, 0)
+        return function () { clearTimeout(timer) }
+      }, [brainFocusMenuOpen])
+      useEffect(function () {
+        if (!brainFocusMenuOpen || !brainFocusListRef.current || !brainFocusListRef.current.querySelector) return
+        var hi = brainFocusListRef.current.querySelector('.dtb-brain-focusrow.hi')
+        if (hi && typeof hi.scrollIntoView === 'function') {
+          try { hi.scrollIntoView({ block: 'nearest' }) } catch (e) { /* ignore */ }
+        }
+      }, [brainFocusMenuOpen, brainFocusHighlight])
       /* 切换聚焦：传 '' 回到总网（总网是显式选择，刷新后仍停在总网）。 */
       function focusBrainRoot(id) {
         var next = id ? { mode: 'root', root: String(id) } : { mode: 'hub', root: '' }
@@ -13113,6 +13701,277 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
       }
       var newTaskTextareaRef = useRef(null)
       var followTextareaRef = useRef(null)
+      var ingressTextareaRef = useRef(null)
+      var guideTextareaRef = useRef(null)
+      /* ── 工作台语音输入（复用 DSH 官方 speechToText 服务：SenseVoice / DeepSeek STT） ──
+       * 只接入中枢输入、追问框、新建/定时/追问任务框、补充引导输入框四处。 */
+      var _vst = useState({ target: '', phase: 'idle', elapsed: 0 })
+      var voiceState = _vst[0]
+      var setVoiceState = _vst[1]
+      var voiceSessionRef = useRef(null)
+
+      function cleanupVoiceResources(sess) {
+        if (!sess) return
+        if (sess.timerId) {
+          clearInterval(sess.timerId)
+          sess.timerId = null
+        }
+        if (sess.stream) {
+          try {
+            sess.stream.getTracks().forEach(function (t) { try { t.stop() } catch (e) { /* ignore */ } })
+          } catch (e) { /* ignore */ }
+          sess.stream = null
+        }
+      }
+
+      function cancelVoiceInput(silent) {
+        var sess = voiceSessionRef.current
+        voiceSessionRef.current = null
+        if (sess) {
+          sess.cancelled = true
+          if (sess.abortCtrl) {
+            try { sess.abortCtrl.abort() } catch (e) { /* ignore */ }
+          }
+          if (sess.recorder && sess.recorder.state !== 'inactive') {
+            try { sess.recorder.stop() } catch (e) { /* ignore */ }
+          }
+          cleanupVoiceResources(sess)
+        }
+        setVoiceState({ target: '', phase: 'idle', elapsed: 0 })
+        if (!silent) setNotice('已取消语音输入')
+      }
+
+      function decodeBlobToWav16k(blob) {
+        return blob.arrayBuffer().then(function (buf) {
+          var AudioCtx = window.AudioContext || window.webkitAudioContext
+          var OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext
+          if (!AudioCtx || !OfflineCtx) throw new Error('当前浏览器环境不支持 Web Audio 重采样')
+          var ctx = new AudioCtx()
+          return ctx.decodeAudioData(buf.slice(0)).then(function (decoded) {
+            try { ctx.close() } catch (e) { /* ignore */ }
+            var length = Math.max(1, Math.ceil(decoded.duration * 16000))
+            var offline = new OfflineCtx(1, length, 16000)
+            var src = offline.createBufferSource()
+            src.buffer = decoded
+            src.connect(offline.destination)
+            src.start(0)
+            return offline.startRendering().then(function (rendered) {
+              return voiceEncodeWav16k(rendered.getChannelData(0))
+            })
+          }, function (err) {
+            try { ctx.close() } catch (e) { /* ignore */ }
+            throw err
+          })
+        })
+      }
+
+      function finishVoiceRecording(sess) {
+        if (!sess || sess.stopped) return
+        sess.stopped = true
+        if (sess.timerId) {
+          clearInterval(sess.timerId)
+          sess.timerId = null
+        }
+        var rec = sess.recorder
+        if (rec && rec.state !== 'inactive') {
+          try { rec.stop() } catch (e) {
+            cleanupVoiceResources(sess)
+            if (voiceSessionRef.current === sess) voiceSessionRef.current = null
+            setVoiceState({ target: '', phase: 'idle', elapsed: 0 })
+          }
+        }
+      }
+
+      function toggleVoiceInput(target, textareaRef, applyTranscript) {
+        var cur = voiceSessionRef.current
+        if (cur && cur.target === target) {
+          if (cur.phase === 'recording') {
+            finishVoiceRecording(cur)
+          } else {
+            cancelVoiceInput(false)
+          }
+          return
+        }
+        if (cur) cancelVoiceInput(true)
+
+        var devices = typeof navigator !== 'undefined' ? navigator.mediaDevices : null
+        if (!devices || typeof devices.getUserMedia !== 'function' || typeof MediaRecorder === 'undefined') {
+          setNotice('当前环境不支持麦克风录音')
+          return
+        }
+        var sess = {
+          target: target,
+          phase: 'recording',
+          startedAt: Date.now(),
+          stream: null,
+          recorder: null,
+          chunks: [],
+          timerId: null,
+          abortCtrl: null,
+          cancelled: false,
+          stopped: false
+        }
+        voiceSessionRef.current = sess
+        setVoiceState({ target: target, phase: 'recording', elapsed: 0 })
+
+        devices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: false })
+          .then(function (stream) {
+            if (sess.cancelled || voiceSessionRef.current !== sess) {
+              try { stream.getTracks().forEach(function (t) { t.stop() }) } catch (e) { /* ignore */ }
+              return
+            }
+            sess.stream = stream
+            var rec = new MediaRecorder(stream)
+            sess.recorder = rec
+            rec.ondataavailable = function (ev) {
+              if (!sess.cancelled && ev && ev.data && ev.data.size > 0) sess.chunks.push(ev.data)
+            }
+            rec.onerror = function () {
+              if (sess.cancelled) return
+              cancelVoiceInput(true)
+              setNotice('录音意外中断，请检查麦克风后重试')
+            }
+            rec.onstop = function () {
+              cleanupVoiceResources(sess)
+              if (sess.cancelled || voiceSessionRef.current !== sess) return
+              if (!sess.chunks.length) {
+                voiceSessionRef.current = null
+                setVoiceState({ target: '', phase: 'idle', elapsed: 0 })
+                setNotice('未录到音频，请重试')
+                return
+              }
+              sess.phase = 'transcribing'
+              setVoiceState({ target: target, phase: 'transcribing', elapsed: Math.floor((Date.now() - sess.startedAt) / 1000) })
+              var blob = new Blob(sess.chunks, { type: rec.mimeType || 'audio/webm' })
+              decodeBlobToWav16k(blob)
+                .then(function (wavBytes) {
+                  if (sess.cancelled || voiceSessionRef.current !== sess) return null
+                  var ac = typeof AbortController === 'function' ? new AbortController() : null
+                  sess.abortCtrl = ac
+                  return fetch('/dsh-agent-cockpit/api/v1/speech/transcribe', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'audio/wav' },
+                    body: wavBytes,
+                    signal: ac ? ac.signal : undefined
+                  }).then(function (resp) {
+                    return resp.json().catch(function () { return {} }).then(function (data) {
+                      if (!resp.ok || !data || data.ok === false) {
+                        throw new Error((data && data.error) || ('语音识别失败（HTTP ' + resp.status + '）'))
+                      }
+                      return data
+                    })
+                  })
+                })
+                .then(function (data) {
+                  if (!data || sess.cancelled || voiceSessionRef.current !== sess) return
+                  voiceSessionRef.current = null
+                  setVoiceState({ target: '', phase: 'idle', elapsed: 0 })
+                  var text = String(data.text || '').trim()
+                  if (!text) {
+                    setNotice('未识别到清晰语音')
+                    return
+                  }
+                  var el = textareaRef && textareaRef.current
+                  var selStart = el && typeof el.selectionStart === 'number' ? el.selectionStart : null
+                  var selEnd = el && typeof el.selectionEnd === 'number' ? el.selectionEnd : null
+                  var nextCursor = null
+                  if (typeof applyTranscript === 'function') {
+                    applyTranscript(text, selStart, selEnd, function (pos) { nextCursor = pos })
+                  }
+                  setTimeout(function () {
+                    var targetEl = textareaRef && textareaRef.current
+                    if (targetEl && typeof targetEl.focus === 'function') {
+                      try { targetEl.focus({ preventScroll: true }) } catch (e) { targetEl.focus() }
+                      if (typeof nextCursor === 'number' && typeof targetEl.setSelectionRange === 'function') {
+                        try { targetEl.setSelectionRange(nextCursor, nextCursor) } catch (e) { /* ignore */ }
+                      }
+                    }
+                  }, 0)
+                })
+                .catch(function (err) {
+                  if (sess.cancelled || (err && err.name === 'AbortError')) return
+                  if (voiceSessionRef.current === sess) voiceSessionRef.current = null
+                  setVoiceState({ target: '', phase: 'idle', elapsed: 0 })
+                  setNotice((err && err.message) || '语音识别失败')
+                })
+            }
+            rec.start(250)
+            sess.timerId = setInterval(function () {
+              if (sess.cancelled || sess.phase !== 'recording') return
+              var sec = Math.floor((Date.now() - sess.startedAt) / 1000)
+              setVoiceState({ target: target, phase: 'recording', elapsed: sec })
+              if (sec >= 115) finishVoiceRecording(sess)
+            }, 250)
+          })
+          .catch(function (err) {
+            if (sess.cancelled) return
+            if (voiceSessionRef.current === sess) voiceSessionRef.current = null
+            setVoiceState({ target: '', phase: 'idle', elapsed: 0 })
+            var name = err && err.name
+            if (name === 'NotAllowedError') setNotice('麦克风权限被拒绝，请在系统/浏览器设置中允许访问麦克风')
+            else if (name === 'NotFoundError' || name === 'OverconstrainedError') setNotice('未检测到可用的麦克风设备')
+            else setNotice((err && err.message) || '无法启动麦克风录音')
+          })
+      }
+
+      useEffect(function () {
+        return function () { cancelVoiceInput(true) }
+      }, [])
+
+      useEffect(function () {
+        if (voiceState.phase !== 'recording') return
+        function onVoiceEsc(ev) {
+          if (ev.key !== 'Escape') return
+          ev.preventDefault()
+          ev.stopPropagation()
+          cancelVoiceInput(false)
+        }
+        document.addEventListener('keydown', onVoiceEsc, true)
+        return function () { document.removeEventListener('keydown', onVoiceEsc, true) }
+      }, [voiceState.phase])
+
+      function renderVoiceMicButton(opts) {
+        var o = opts || {}
+        var isMe = voiceState.target === o.target && voiceState.phase !== 'idle'
+        var isRec = isMe && voiceState.phase === 'recording'
+        var isBusy = isMe && voiceState.phase === 'transcribing'
+        var otherBusy = !isMe && voiceState.phase === 'transcribing'
+        var cls = 'dtb-voice-btn' +
+          (o.variant ? ' ' + o.variant : '') +
+          (o.pushLeft ? ' push-left' : '') +
+          (isRec ? ' recording' : '') +
+          (isBusy ? ' transcribing' : '')
+        var tip = isRec
+          ? '正在录音（' + voiceFormatElapsed(voiceState.elapsed) + '）· 点击停止并转写，按 Esc 取消'
+          : (isBusy ? '正在转写语音 · 点击可取消' : (o.title || '语音输入（点击开始录音，再点停止转写）'))
+        return h('button', {
+          type: 'button',
+          className: cls,
+          disabled: !!o.disabled || otherBusy,
+          title: tip,
+          'aria-label': isRec ? '停止录音并转写' : (isBusy ? '取消语音识别' : '语音输入'),
+          'aria-pressed': isRec ? 'true' : 'false',
+          onPointerDown: function (event) { event.preventDefault(); stopEvent(event) },
+          onClick: function (event) {
+            stopEvent(event)
+            toggleVoiceInput(o.target, o.textareaRef, o.applyTranscript)
+          }
+        },
+          isRec
+            ? [
+                h('span', { key: 'dot', className: 'dtb-voice-dot', 'aria-hidden': 'true' }),
+                h('span', { key: 'tm', className: 'dtb-voice-time' }, voiceFormatElapsed(voiceState.elapsed))
+              ]
+            : isBusy
+              ? [
+                  h('span', { key: 'dot', className: 'dtb-voice-dot', 'aria-hidden': 'true' }),
+                  h('span', { key: 'lbl' }, '识别中')
+                ]
+              : h('svg', { viewBox: '0 0 20 20', 'aria-hidden': 'true' },
+                  h('rect', { x: 7, y: 2.5, width: 6, height: 9.5, rx: 3 }),
+                  h('path', { d: 'M4.5 9.8a5.5 5.5 0 0 0 11 0M10 15.3V18M7.2 18h5.6' }))
+        )
+      }
       var _bfg = useState(false)
       var brainFollowSending = _bfg[0]
       var setBrainFollowSending = _bfg[1]
@@ -13274,6 +14133,14 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
         var reference = null
         var offEvents = null
         var timer = null
+        /* DSH 0.4 起历史分页 RPC 从 remote.session.page 改名为 remote.session.events，
+         * 参数与返回结构不变；这里优先用 events、兼容回退 page，避免升级后分页静默失效。 */
+        function getHistoryPageFn() {
+          if (!modelApiSvc) return null
+          if (typeof modelApiSvc.events === 'function') return modelApiSvc.events.bind(modelApiSvc)
+          if (typeof modelApiSvc.page === 'function') return modelApiSvc.page.bind(modelApiSvc)
+          return null
+        }
         /* 缓存命中就先按上次读到的结果把面板画出来，避免「清空 → 重新分页」
          * 那一段空白；紧接着的 retain/ready 只负责把新事件补上。 */
         var cached = brainTurnCache[replySessionId] || null
@@ -13282,7 +14149,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
             sessionId: replySessionId, loading: false, prompt: cached.prompt || '', reply: cached.reply || '',
             turns: cached.turns || [], seenTurns: cached.seenTurns || 0, process: cached.process || null,
             hasMore: cached.hasMore,
-            canLoadHistory: !!(modelApiSvc && typeof modelApiSvc.page === 'function'),
+            canLoadHistory: !!getHistoryPageFn(),
             historyLoading: false, historyError: '', error: ''
           })
         } else {
@@ -13308,12 +14175,12 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
         var historyMessages = cached && cached.messages ? cached.messages.slice() : []
         var historyBeforeSeq = cached && Number.isSafeInteger(cached.beforeSeq) ? cached.beforeSeq : null
         var historyHasMore = cached && typeof cached.hasMore === 'boolean' ? cached.hasMore : null
-        /* 缓存失效判定（只在本次 effect 开始时做一次）：缓存写入时记下了当时会话
+        /* 缓存失效判定（首次拿到非空热窗时判一次）：缓存写入时记下了当时会话
          * 的末尾 seq（lastSeq）。若现在宿主热窗的末尾更大，说明缓存之后又追加了
          * 消息，而新消息可能落在「旧缓存」与「新热窗」都不覆盖的中段——此时缓存
          * 里的 hasMore:false 会挡住补历史，用户看到的就是「修改节点少一截」。
-         * 这种陈旧缓存直接丢弃，从头分页（mergeBrainMessages 会去重，代价只是多
-         * 读几页）。只在开头判一次，避免会话正在运行时每来一条消息就重置重读。 */
+         * 不能只在 effect 开头同步判一次（冷会话在 reference.ready 之前热窗还是空的，
+         * maxSeqOf 为 0 会漏判）；等首次见到非空热窗再判一次并清掉陈旧缓存。 */
         function maxSeqOf(entries) {
           var last = 0
           for (var li = 0; li < entries.length; li++) {
@@ -13322,20 +14189,24 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           }
           return last
         }
-        if (cached && Number.isSafeInteger(cached.lastSeq)) {
-          var nowEntries = []
-          try { nowEntries = (eventSource.getSnapshot() || {}).entries || [] } catch (error) { /* 读不到就不判，按缓存走 */ }
+        var cacheVerified = !(cached && Number.isSafeInteger(cached.lastSeq))
+        function verifyStaleCache(nowEntries) {
+          if (cacheVerified || !cached || !Number.isSafeInteger(cached.lastSeq)) return
+          if (maxSeqOf(nowEntries) <= 0) return
+          cacheVerified = true
           if (maxSeqOf(nowEntries) > cached.lastSeq) {
             historyMessages = []
             historyBeforeSeq = null
             historyHasMore = null
           }
         }
+        try { verifyStaleCache((eventSource.getSnapshot() || {}).entries || []) } catch (error) { /* 等 ready 后再判 */ }
         var historyAbort = new AbortController()
         function historyWindow() {
           var snapshot = eventSource.getSnapshot(), state = {}
           try { state = historySession && historySession.getSnapshot ? historySession.getSnapshot() : {} } catch (error) { /* use event window */ }
           var entries = snapshot && snapshot.entries ? snapshot.entries : []
+          verifyStaleCache(entries)
           var first = entries.find(function (entry) { return entry && entry.type !== 'transient' && entry.event && Number.isSafeInteger(entry.event.seq) })
           return { entries: entries, hasMore: historyHasMore === null ? !!((snapshot && snapshot.hasMore) || (state && state.hasMore)) : historyHasMore,
             state: state || {}, beforeSeq: historyBeforeSeq === null ? (first ? first.event.seq : 0) : historyBeforeSeq }
@@ -13395,13 +14266,16 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
             }
           }
           /* lastSeq = 当前事件窗里最大的 seq：下次进来若发现宿主窗口末尾更大，
-           * 说明会话又长了，缓存的 hasMore / 断点不再可信，必须重新分页。 */
-          brainTurnCachePut(replySessionId, {
-            messages: historyMessages, beforeSeq: historyBeforeSeq, hasMore: snapshot.hasMore,
-            lastSeq: maxSeqOf(snapshot.entries),
-            prompt: prompt, reply: latestAssistantText(list), turns: turns, process: process,
-            seenTurns: seen, at: Date.now()
-          })
+           * 说明会话又长了，缓存的 hasMore / 断点不再可信，必须重新分页。
+           * 热窗尚未就绪（空 entries 且无历史）时不回写缓存，避免把 hasMore:false 污染进缓存。 */
+          if (turns.length > 0 || historyMessages.length > 0 || maxSeqOf(snapshot.entries) > 0) {
+            brainTurnCachePut(replySessionId, {
+              messages: historyMessages, beforeSeq: historyBeforeSeq, hasMore: snapshot.hasMore,
+              lastSeq: maxSeqOf(snapshot.entries),
+              prompt: prompt, reply: latestAssistantText(list), turns: turns, process: process,
+              seenTurns: seen, at: Date.now()
+            })
+          }
           setBrainReply({
             sessionId: replySessionId,
             loading: false,
@@ -13411,27 +14285,33 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
             seenTurns: seen,
             process: process,
             hasMore: snapshot.hasMore,
-            canLoadHistory: !!(modelApiSvc && typeof modelApiSvc.page === 'function'),
+            canLoadHistory: !!getHistoryPageFn(),
             historyLoading: historyLoading,
             historyError: historyError,
             error: ''
           })
         }
         async function loadHistory() {
-          if (!alive || historyLoading || !modelApiSvc || typeof modelApiSvc.page !== 'function') return
+          var pageFn = getHistoryPageFn()
+          if (!alive || historyLoading || !pageFn) return
           try { if (!historyWindow().hasMore) return } catch (error) { return }
           historyLoading = true; historyError = ''; read()
           try {
             while (alive) {
               var before = historyWindow()
               if (!before.hasMore) break
+              /* 冷会话尚在 open() 加载中时静默退出，不置 historyError，等 openState 变为 open 后自动续拉。 */
+              if (before.state.openState === 'cold' || before.state.openState === 'loading') break
               if (before.state.openState && before.state.openState !== 'open') { historyError = '历史尚未就绪，请重试'; break }
-              if (before.beforeSeq <= 0) { historyError = '历史游标尚未就绪，请重试'; break }
+              if (before.beforeSeq <= 0) {
+                if (!before.entries.length) break
+                historyError = '历史游标尚未就绪，请重试'; break
+              }
               var address = before.state.subagent && before.state.subagent.address || { kind: 'session', sessionId: replySessionId }
               // Cold paging stays private to this details pane. Prepending the
               // native Session window would force the conversation page to
               // mount the entire journal when it is opened next.
-              var result = await withTimeout(modelApiSvc.page({ address: address, beforeSeq: before.beforeSeq,
+              var result = await withTimeout(pageFn({ address: address, beforeSeq: before.beforeSeq,
                 maxMessages: 200, turnWindow: { minMessages: 100, minTurns: 2 } }, historyAbort.signal), 20000, '读取历史超时')
               if (!alive) break
               if (!result || !result.ok || !result.value || !Array.isArray(result.value.records)) throw new Error('历史分页失败')
@@ -13470,6 +14350,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
         } catch (error) { /* ignore */ }
         Promise.resolve(reference.ready).then(function () {
           if (!alive) return
+          historyError = ''
           read(); loadHistory()
         }, function () {
           if (alive) setBrainReply({ sessionId: replySessionId, loading: false, prompt: '', reply: '', turns: [], error: '无法读取该会话' })
@@ -15514,7 +16395,15 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           }
           if (ev.key === 'Escape' && jarvisOpen) {
             if (brainMenu || brainSessionMenu || jarvisMemMenu) return
-            if (brainFocusMenuOpen) { setBrainFocusMenuOpen(false); setBrainFocusMenuLevel(-1); return }
+            if (brainFocusMenuOpen) {
+              if (brainFocusSearchRef.current && brainFocusSearchRef.current.value) {
+                setBrainFocusSearch('')
+                setBrainFocusHighlight(0)
+                return
+              }
+              closeBrainFocusMenu()
+              return
+            }
             if (brainGearOpen) { setBrainGearOpen(false); return }
             if (jarvisMiniComposer) { setJarvisMiniComposer(false); return }
           }
@@ -16364,24 +17253,89 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           var n = nodes[i]
           if (!n || !n.workspaceId) continue
           if (n.status && n.status !== 'available') continue
+          var alias = (n.path && brainAliases && brainAliases[brainAliasKey(n.path)]) || ''
+          if (!alias && Array.isArray(n.previousPaths) && brainAliases) {
+            for (var pi = 0; pi < n.previousPaths.length; pi++) {
+              alias = brainAliases[brainAliasKey(n.previousPaths[pi])] || ''
+              if (alias) break
+            }
+          }
+          var explicitParent = n.parentWorkspaceId || n.parentId || (localParents && localParents[n.workspaceId]) || ''
           byId[n.workspaceId] = {
             workspaceId: n.workspaceId,
             projectId: n.projectId || (hubState.projects && hubState.projects[n.workspaceId]) || '',
-            parentId: n.parentId || '',
-            title: (n.alias && String(n.alias).trim()) || (n.title && String(n.title).trim()) || (n.path ? String(n.path).split(/[\\/]/).pop() : n.workspaceId),
-            path: String(n.path || '')
+            parentId: explicitParent !== n.workspaceId ? explicitParent : '',
+            title: String(alias || (n.alias && String(n.alias).trim()) || (n.title && String(n.title).trim()) || (n.path ? String(n.path).split(/[\\/]/).pop() : n.workspaceId)).trim(),
+            path: String(n.path || ''),
+            isVirtual: false
           }
         }
-        Object.keys(byId).forEach(function (id) {
+        var ids = Object.keys(byId)
+        /* 无显式 parentWorkspaceId 时按物理路径回退最近祖先（与脑图 hubProbe 保持一致）。 */
+        for (var a = 0; a < ids.length; a++) {
+          var nodeA = byId[ids[a]]
+          if (nodeA.parentId && byId[nodeA.parentId]) continue
+          nodeA.parentId = ''
+          if (!nodeA.path) continue
+          var best = ''
+          var bestLen = -1
+          for (var b = 0; b < ids.length; b++) {
+            if (a === b) continue
+            var nodeB = byId[ids[b]]
+            if (!nodeB.path || brainTooBroad(nodeB.path)) continue
+            if (!brainInside(nodeB.path, nodeA.path)) continue
+            var len = brainAliasKey(nodeB.path).length
+            if (len > bestLen) { best = nodeB.workspaceId; bestLen = len }
+          }
+          if (best) nodeA.parentId = best
+        }
+        /* 防环：若存在祖先环则把成环边断开，避免 chainOf 死循环。 */
+        ids.forEach(function (id) {
+          var seen = {}
+          seen[id] = true
+          var cur = byId[id].parentId
+          while (cur && byId[cur]) {
+            if (seen[cur]) { byId[id].parentId = ''; break }
+            seen[cur] = true
+            cur = byId[cur].parentId
+          }
+        })
+        /* 与子脑图筛选器一致：不在中枢根工作目录（cockpitRootDir）下的外层根工作区
+         * 统一收进第 0 级「其他工作区」虚拟分组，避免母工作区列表被外层项目刷屏。 */
+        var rootNorm = cockpitRootDir ? brainAliasKey(cockpitRootDir) : ''
+        var outerRoots = []
+        ids.forEach(function (id) {
           var node = byId[id]
           var pid = (node.parentId && byId[node.parentId]) ? node.parentId : ''
           node.parentId = pid
+          if (!pid && rootNorm && node.path) {
+            var pNorm = brainAliasKey(node.path)
+            if (pNorm !== rootNorm && !brainInside(cockpitRootDir, node.path)) {
+              outerRoots.push(id)
+              return
+            }
+          }
           if (!kids[pid]) kids[pid] = []
           kids[pid].push(id)
         })
+        if (outerRoots.length) {
+          byId[OTHER_PROJECTS_FOCUS_ID] = {
+            workspaceId: OTHER_PROJECTS_FOCUS_ID,
+            projectId: '',
+            parentId: '',
+            title: '其他工作区',
+            path: '',
+            isVirtual: true
+          }
+          outerRoots.forEach(function (id) { byId[id].parentId = OTHER_PROJECTS_FOCUS_ID })
+          kids[OTHER_PROJECTS_FOCUS_ID] = outerRoots
+        }
         Object.keys(kids).forEach(function (pid) {
           kids[pid].sort(function (a, b) { return byId[a].title.localeCompare(byId[b].title, 'zh-CN') })
         })
+        if (outerRoots.length) {
+          kids[''].push(OTHER_PROJECTS_FOCUS_ID)
+        }
         function descCount(id) {
           var total = 0
           var stack = (kids[id] || []).slice()
@@ -16404,31 +17358,27 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           }
           return chain
         }
-        return { byId: byId, kids: kids, descCount: descCount, chainOf: chainOf }
+        function findWorkspaceIdForCand(cand) {
+          if (!cand) return ''
+          if (cand.workspaceId && byId[cand.workspaceId] && !byId[cand.workspaceId].isVirtual) return cand.workspaceId
+          if (cand.projectId) {
+            for (var k = 0; k < ids.length; k++) {
+              if (byId[ids[k]].projectId === cand.projectId) return ids[k]
+            }
+          }
+          if (cand.rootPath) {
+            var targetKey = brainAliasKey(cand.rootPath)
+            for (var p = 0; p < ids.length; p++) {
+              if (byId[ids[p]].path && brainAliasKey(byId[ids[p]].path) === targetKey) return ids[p]
+            }
+          }
+          return ''
+        }
+        return { byId: byId, kids: kids, descCount: descCount, chainOf: chainOf, findWorkspaceIdForCand: findWorkspaceIdForCand }
       }
 
       function sessionsForPickerWorkspace(wsId) {
-        if (!wsId) return []
-        var items = (sessionList && Array.isArray(sessionList.items)) ? sessionList.items : []
-        var archList = (wsState && Array.isArray(wsState.archivedSessionIds)) ? wsState.archivedSessionIds : []
-        var archMap = {}
-        for (var a = 0; a < archList.length; a++) archMap[archList[a]] = true
-        var list = []
-        var seen = {}
-        for (var i = 0; i < items.length; i++) {
-          var s = items[i]
-          if (!s || !s.id || archMap[s.id] || seen[s.id]) continue
-          var owner = brainOwner(s) || s.registeredWorkspaceId || ''
-          if (owner !== wsId) continue
-          seen[s.id] = true
-          list.push({
-            sessionId: s.id,
-            title: String(s.title || s.displayTitle || s.id).replace(/\s+/g, ' ').trim().slice(0, 64),
-            updatedAt: Number(s.updatedAt || s.createdAt || 0)
-          })
-        }
-        list.sort(function (a, b) { return b.updatedAt - a.updatedAt })
-        return list
+        return brainPickerSessions(wsId, sessionList, archivedSet, brainOwner, brainSessionHasExecution, brainAcpRuns)
       }
 
       function deriveDefaultNewWsName(row) {
@@ -16458,18 +17408,20 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
         }
         var tree = buildPickerWorkspaceTree()
         var cands = Array.isArray(row.candidates) ? row.candidates : []
-        var bestCand = cands.find(function (c) { return c && c.kind !== 'new-workspace' && Number(c.score) >= 0.5 && c.workspaceId && tree.byId[c.workspaceId] })
-        var defaultWsId = (bestCand && bestCand.workspaceId)
-          || (brainPick && tree.byId[brainPick] ? brainPick : '')
+        var bestCand = cands.find(function (c) { return c && c.kind !== 'new-workspace' && Number(c.score) >= 0.5 && tree.findWorkspaceIdForCand(c) })
+        var defaultWsId = (bestCand && tree.findWorkspaceIdForCand(bestCand))
+          || (brainPick && tree.byId[brainPick] && !tree.byId[brainPick].isVirtual ? brainPick : '')
           || ''
         setPendingPicker({
           row: row,
           wsMode: 'pick',
           workspaceId: defaultWsId,
-          openMenu: defaultWsId ? '' : 'ws:0',
+          wsQuery: '',
+          wsExpanded: {},
           newWsName: deriveDefaultNewWsName(row),
           sessionMode: 'new',
           targetSessionId: '',
+          sessQuery: '',
           error: ''
         })
       }
@@ -16485,7 +17437,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
             setPendingPicker(Object.assign({}, pk, { error: '请输入新工作区名称' }))
             return
           }
-          var parentObj = pk.workspaceId ? tree.byId[pk.workspaceId] : null
+          var parentObj = pk.workspaceId && tree.byId[pk.workspaceId] && !tree.byId[pk.workspaceId].isVirtual ? tree.byId[pk.workspaceId] : null
           var baseDir = (parentObj && parentObj.path) || cockpitRootDir || ''
           if (!baseDir) {
             setPendingPicker(Object.assign({}, pk, { error: '未找到母工作区目录或中枢根目录，请先选择一个母工作区' }))
@@ -16505,12 +17457,14 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           return
         }
         var chosenWs = pk.workspaceId ? tree.byId[pk.workspaceId] : null
-        if (!chosenWs) {
-          setPendingPicker(Object.assign({}, pk, { error: '请先逐级选择一个目标工作区', openMenu: 'ws:0' }))
+        if (!chosenWs || chosenWs.isVirtual) {
+          setPendingPicker(Object.assign({}, pk, {
+            error: '请先在上方选择一个具体的目标工作区'
+          }))
           return
         }
         if (pk.sessionMode === 'pick' && !pk.targetSessionId) {
-          setPendingPicker(Object.assign({}, pk, { error: '请选择一个已有会话，或切回「新建会话」', openMenu: 'session' }))
+          setPendingPicker(Object.assign({}, pk, { error: '请选择一个已有会话，或点击「新建会话」' }))
           return
         }
         setPendingPicker(Object.assign({}, pk, { error: '' }))
@@ -16533,23 +17487,26 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
         if (!pendingPicker || !pendingPicker.row || pendingPicker.row.id !== row.id) return null
         var pk = pendingPicker
         var tree = buildPickerWorkspaceTree()
-        var chain = tree.chainOf(pk.workspaceId)
-        var optionsAtDepth = function (depth) {
-          if (depth <= 0) return (tree.kids[''] || []).slice()
-          var pid = chain[depth - 1]
-          return pid ? (tree.kids[pid] || []).slice() : []
-        }
-        var levelName = function (depth) {
-          return depth <= 0 ? '母工作区' : depth === 1 ? '次一级工作区' : '更深一级'
-        }
-        var nextDepth = chain.length
-        var nextOpts = optionsAtDepth(nextDepth)
-        var openWsDepth = String(pk.openMenu || '').indexOf('ws:') === 0 ? Number(String(pk.openMenu).slice(3)) : -1
-        var openWsOpts = openWsDepth >= 0 ? optionsAtDepth(openWsDepth) : []
-        var openWsChosen = openWsDepth >= 0 ? (chain[openWsDepth] || '') : ''
+        var curWsRaw = pk.workspaceId ? tree.byId[pk.workspaceId] : null
+        var curWs = curWsRaw && !curWsRaw.isVirtual ? curWsRaw : null
+        var curChain = curWs ? tree.chainOf(curWs.workspaceId) : []
+        var curPathText = curChain.length
+          ? curChain.map(function (id) { return (tree.byId[id] && tree.byId[id].title) || id }).join(' / ')
+          : ''
 
-        var curWs = pk.workspaceId ? tree.byId[pk.workspaceId] : null
+        var wsRows = brainPickerWorkspaceRows({
+          byId: tree.byId,
+          kids: tree.kids,
+          selectedId: curWs ? curWs.workspaceId : '',
+          expanded: pk.wsExpanded || {},
+          descCount: tree.descCount,
+          query: pk.wsQuery || ''
+        })
         var wsSessions = (pk.wsMode === 'pick' && curWs) ? sessionsForPickerWorkspace(curWs.workspaceId) : []
+        var sq = String(pk.sessQuery || '').trim().toLowerCase()
+        var visibleSessions = sq
+          ? wsSessions.filter(function (s) { return String(s.title || '').toLowerCase().indexOf(sq) >= 0 })
+          : wsSessions
         var pickedSessObj = pk.targetSessionId ? wsSessions.find(function (s) { return s.sessionId === pk.targetSessionId }) : null
 
         var baseDir = (curWs && curWs.path) || cockpitRootDir || ''
@@ -16563,176 +17520,242 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           var fm = String(row.text || '').match(/\[(?:文件|附件)\]/g)
           fileCount = fm ? fm.length : 0
         }
+        function togglePickerExpand(id, nextOpen) {
+          var nextExp = Object.assign({}, pk.wsExpanded || {})
+          nextExp[id] = !!nextOpen
+          setPendingPicker(Object.assign({}, pk, { wsExpanded: nextExp }))
+        }
+        var summaryText = pk.wsMode === 'new'
+          ? ('新建：' + (cleanNewName || '未命名') + (curWs ? (' @ ' + curWs.title) : ' @ 中枢根目录'))
+          : (curWs
+              ? ('→ ' + curWs.title + ' · ' + (pk.sessionMode === 'pick' && pickedSessObj ? ('落入「' + pickedSessObj.title + '」') : '新建会话'))
+              : '请先选择目标工作区')
 
-        return h('div', { className: 'dtb-pending-picker', onPointerDown: stopEvent },
+        return h('div', { className: 'dtb-pending-picker', onPointerDown: stopEvent, onWheel: stopEvent },
+          /* 模式切换：落到已有工作区 vs 新建子工作区 */
+          h('div', { className: 'dtb-pending-modebar', role: 'tablist', 'aria-label': '落卡方式' },
+            h('button', {
+              type: 'button',
+              role: 'tab',
+              'aria-selected': pk.wsMode === 'pick' ? 'true' : 'false',
+              className: 'dtb-pending-modebtn' + (pk.wsMode === 'pick' ? ' on' : ''),
+              onClick: function () {
+                setPendingPicker(Object.assign({}, pk, { wsMode: 'pick', error: '' }))
+              }
+            }, '落到已有工作区'),
+            h('button', {
+              type: 'button',
+              role: 'tab',
+              'aria-selected': pk.wsMode === 'new' ? 'true' : 'false',
+              className: 'dtb-pending-modebtn create' + (pk.wsMode === 'new' ? ' on' : ''),
+              onClick: function () {
+                setPendingPicker(Object.assign({}, pk, {
+                  wsMode: 'new',
+                  workspaceId: curWs ? curWs.workspaceId : '',
+                  sessionMode: 'new',
+                  targetSessionId: '',
+                  error: ''
+                }))
+              }
+            }, '＋ 新建工作区')),
+
+          /* 1. 工作区（紧凑「搜索 + 树形直选」） */
           h('div', { className: 'dtb-pending-picker-sec' },
             h('div', { className: 'dtb-pending-picker-row' },
-              h('span', { className: 'dtb-pending-picker-lbl' }, pk.wsMode === 'new' ? '1. 新建位置（选择母工作区）' : '1. 工作区（层层选择）')),
-            h('div', { className: 'dtb-pending-chipbar' },
-              h('button', {
-                type: 'button',
-                className: 'dtb-brain-focuschip hub' + (!pk.workspaceId ? ' on' : ''),
-                title: '回到根目录，从母工作区开始选',
-                onClick: function () {
-                  setPendingPicker(Object.assign({}, pk, {
-                    workspaceId: '',
-                    targetSessionId: '',
-                    sessionMode: 'new',
-                    openMenu: pk.openMenu === 'ws:0' && !pk.workspaceId ? '' : 'ws:0',
-                    error: ''
-                  }))
-                }
-              }, '根目录'),
-              chain.map(function (id, depth) {
-                var isOpen = openWsDepth === depth
-                var cnt = tree.descCount(id)
-                return h('button', {
-                  key: 'pk-chain-' + id,
-                  type: 'button',
-                  className: 'dtb-brain-focuschip on' + (isOpen ? ' open' : ''),
-                  title: '「' + tree.byId[id].title + '」第 ' + (depth + 1) + ' 级 · 点击切换同级',
-                  onClick: function () {
-                    setPendingPicker(Object.assign({}, pk, { openMenu: isOpen ? '' : ('ws:' + depth), error: '' }))
-                  }
-                }, tree.byId[id].title, cnt ? h('b', {}, String(cnt)) : null)
-              }),
-              nextOpts.length
-                ? h('button', {
-                    key: 'pk-next',
-                    type: 'button',
-                    className: 'dtb-brain-focuschip next' + (openWsDepth === nextDepth ? ' open' : ''),
-                    title: '选择' + levelName(nextDepth) + '（' + nextOpts.length + ' 个）',
-                    onClick: function () {
-                      setPendingPicker(Object.assign({}, pk, { openMenu: openWsDepth === nextDepth ? '' : ('ws:' + nextDepth), error: '' }))
-                    }
-                  }, levelName(nextDepth), h('b', {}, String(nextOpts.length)))
-                : null,
-              h('button', {
-                key: 'pk-create-ws',
-                type: 'button',
-                className: 'dtb-brain-focuschip create' + (pk.wsMode === 'new' ? ' on' : ''),
-                title: pk.wsMode === 'new' ? '取消新建，改为落到已有工作区' : '在当前选中目录下新建子工作区',
-                onClick: function () {
-                  var nextMode = pk.wsMode === 'new' ? 'pick' : 'new'
-                  setPendingPicker(Object.assign({}, pk, {
-                    wsMode: nextMode,
-                    sessionMode: 'new',
-                    targetSessionId: '',
-                    openMenu: '',
-                    error: ''
-                  }))
-                }
-              }, pk.wsMode === 'new' ? '✓ 新建工作区' : '＋ 新建工作区')),
-            openWsDepth >= 0
-              ? h('div', { className: 'dtb-pending-chipmenu', role: 'menu', 'aria-label': levelName(openWsDepth) },
-                  openWsOpts.length
-                    ? openWsOpts.map(function (id) {
-                        var node = tree.byId[id]
-                        var cnt = tree.descCount(id)
-                        var isOn = id === openWsChosen
-                        return h('button', {
-                          key: 'pk-opt-' + id,
-                          type: 'button',
-                          role: 'menuitemradio',
-                          className: 'dtb-brain-focusopt' + (isOn ? ' on' : ''),
-                          title: node.path || node.title,
-                          onClick: function () {
-                            setPendingPicker(Object.assign({}, pk, {
-                              workspaceId: id,
-                              targetSessionId: '',
-                              sessionMode: 'new',
-                              openMenu: '',
-                              error: ''
-                            }))
-                          }
-                        }, h('span', {}, node.title), cnt ? h('b', {}, String(cnt)) : null)
-                      })
-                    : h('div', { className: 'dtb-brain-focusempty' }, '没有下一级工作区'))
+              h('span', { className: 'dtb-pending-picker-lbl' },
+                pk.wsMode === 'new' ? '1. 新建位置（点选父工作区，不选则建在根目录）' : '1. 目标工作区'),
+              curWs ? h('span', { className: 'dtb-pending-picker-badge' }, curWs.title) : null),
+            (curPathText || pk.wsMode === 'new')
+              ? h('div', { className: 'dtb-pending-picked' },
+                  h('span', { className: 'dtb-pending-picked-text', title: curPathText || '中枢根目录' },
+                    (pk.wsMode === 'new' ? '父目录：' : '已选：') + (curPathText || '中枢根目录')),
+                  curWs && pk.wsMode === 'new'
+                    ? h('button', {
+                        type: 'button',
+                        className: 'dtb-pending-picked-clear',
+                        title: '改为直接建在中枢根目录',
+                        'aria-label': '清除父工作区',
+                        onClick: function () { setPendingPicker(Object.assign({}, pk, { workspaceId: '', error: '' })) }
+                      }, '×')
+                    : null)
               : null,
+            h('div', { className: 'dtb-pending-searchwrap' },
+              h('span', { 'aria-hidden': 'true' }, '⌕'),
+              h('input', {
+                type: 'text',
+                className: 'dtb-pending-search',
+                placeholder: '搜索工作区（跨层/空格分词）…',
+                'aria-label': '搜索目标工作区',
+                value: pk.wsQuery || '',
+                onChange: function (e) { setPendingPicker(Object.assign({}, pk, { wsQuery: e.target.value, error: '' })) }
+              }),
+              pk.wsQuery
+                ? h('button', {
+                    type: 'button',
+                    className: 'dtb-pending-search-clear',
+                    title: '清空搜索',
+                    onClick: function () { setPendingPicker(Object.assign({}, pk, { wsQuery: '' })) }
+                  }, '×')
+                : null),
+            h('div', { className: 'dtb-pending-tree', role: 'menu', 'aria-label': '选择工作区' },
+              wsRows.length
+                ? wsRows.map(function (wrow) {
+                    var isSel = !wrow.isVirtual && curWs && wrow.id === curWs.workspaceId
+                    var padLeft = wrow.depth > 0 ? (7 + wrow.depth * 14) : 7
+                    return h('div', {
+                      key: 'pk-ws-' + wrow.id,
+                      role: 'menuitemradio',
+                      'aria-checked': isSel ? 'true' : 'false',
+                      className: 'dtb-pending-row' + (wrow.isVirtual ? ' virtual' : '') + (isSel ? ' on' : ''),
+                      style: { paddingLeft: padLeft + 'px' },
+                      title: wrow.path ? (wrow.path + ' / ' + wrow.title) : wrow.title,
+                      onClick: function (event) {
+                        stopEvent(event)
+                        if (wrow.isVirtual) {
+                          togglePickerExpand(wrow.id, !wrow.expanded)
+                          return
+                        }
+                        setPendingPicker(Object.assign({}, pk, {
+                          workspaceId: wrow.id,
+                          wsQuery: '',
+                          sessionMode: 'new',
+                          targetSessionId: '',
+                          sessQuery: '',
+                          error: ''
+                        }))
+                      }
+                    },
+                      wrow.hasChildren
+                        ? h('button', {
+                            type: 'button',
+                            className: 'dtb-pending-toggle' + (wrow.expanded ? ' open' : ''),
+                            title: wrow.expanded ? '收起子工作区' : '展开子工作区',
+                            'aria-expanded': wrow.expanded ? 'true' : 'false',
+                            onPointerDown: stopEvent,
+                            onClick: function (event) {
+                              stopEvent(event)
+                              togglePickerExpand(wrow.id, !wrow.expanded)
+                            }
+                          }, '▸')
+                        : h('span', { className: 'dtb-pending-toggle-pad', 'aria-hidden': 'true' }),
+                      h('span', { className: 'dtb-pending-row-main' },
+                        h('span', { className: 'dtb-pending-row-title' }, wrow.title),
+                        wrow.path ? h('span', { className: 'dtb-pending-row-sub' }, wrow.path) : null),
+                      wrow.count > 0 ? h('span', { className: 'dtb-pending-row-meta' }, String(wrow.count)) : null,
+                      isSel ? h('span', { className: 'dtb-pending-row-check', 'aria-hidden': 'true' }, '✓') : null)
+                  })
+                : h('div', { className: 'dtb-pending-empty' }, '没有匹配的工作区')),
             pk.wsMode === 'new'
               ? h('div', { className: 'dtb-pending-picker-sec' },
                   h('input', {
                     type: 'text',
                     className: 'dtb-pending-picker-input',
-                    placeholder: '输入新工作区文件夹名…',
+                    placeholder: '输入新工作区文件夹名，按 Enter 直接新建并落卡…',
                     value: pk.newWsName,
-                    onChange: function (e) { setPendingPicker(Object.assign({}, pk, { newWsName: e.target.value, error: '' })) }
+                    onChange: function (e) { setPendingPicker(Object.assign({}, pk, { newWsName: e.target.value, error: '' })) },
+                    onKeyDown: function (e) {
+                      if (e.key === 'Enter') {
+                        e.preventDefault()
+                        submitPendingPicker()
+                      }
+                    }
                   }),
                   previewPath
                     ? h('div', { className: 'dtb-pending-picker-hint' },
                         '路径：' + previewPath + (fileCount ? '（将自动放入 ' + fileCount + ' 个文件）' : ''))
-                    : null)
+                    : h('div', { className: 'dtb-pending-picker-hint' }, '尚未设置中枢根目录，请先在上方选择一个母工作区'))
               : null),
+
+          /* 2. 目标会话（直接内嵌「新建会话 + 已有会话列表」，无需再展开二级菜单） */
           h('div', { className: 'dtb-pending-picker-sec' },
             h('div', { className: 'dtb-pending-picker-row' },
-              h('span', { className: 'dtb-pending-picker-lbl' }, '2. 会话')),
+              h('span', { className: 'dtb-pending-picker-lbl' }, '2. 目标会话'),
+              pk.wsMode === 'pick' && curWs
+                ? h('span', { className: 'dtb-pending-picker-badge' }, '已有 ' + wsSessions.length + ' 个')
+                : null),
             pk.wsMode === 'new'
-              ? h('div', { className: 'dtb-pending-picker-hint' }, '新建工作区后自动创建新会话')
+              ? h('div', { className: 'dtb-pending-picker-hint' }, '新建工作区后将自动创建新会话')
               : !curWs
-                ? h('div', { className: 'dtb-pending-picker-hint' }, '请先在上方选择一个工作区')
+                ? h('div', { className: 'dtb-pending-picker-hint' }, '请先在上方选择一个工作区，这里会直接列出它的已有会话')
                 : h('div', { className: 'dtb-pending-picker-sec' },
-                    h('div', { className: 'dtb-pending-chipbar' },
-                      h('button', {
-                        type: 'button',
-                        className: 'dtb-brain-focuschip' + (pk.sessionMode === 'new' ? ' on' : ''),
+                    wsSessions.length > 5
+                      ? h('div', { className: 'dtb-pending-searchwrap' },
+                          h('span', { 'aria-hidden': 'true' }, '⌕'),
+                          h('input', {
+                            type: 'text',
+                            className: 'dtb-pending-search',
+                            placeholder: '筛选该工作区的已有会话…',
+                            'aria-label': '筛选已有会话',
+                            value: pk.sessQuery || '',
+                            onChange: function (e) { setPendingPicker(Object.assign({}, pk, { sessQuery: e.target.value })) }
+                          }),
+                          pk.sessQuery
+                            ? h('button', {
+                                type: 'button',
+                                className: 'dtb-pending-search-clear',
+                                title: '清空筛选',
+                                onClick: function () { setPendingPicker(Object.assign({}, pk, { sessQuery: '' })) }
+                              }, '×')
+                            : null)
+                      : null,
+                    h('div', { className: 'dtb-pending-sesslist', role: 'menu', 'aria-label': '选择目标会话' },
+                      h('div', {
+                        key: 'pk-sess-new',
+                        role: 'menuitemradio',
+                        'aria-checked': pk.sessionMode === 'new' ? 'true' : 'false',
+                        className: 'dtb-pending-row new-sess' + (pk.sessionMode === 'new' ? ' on' : ''),
                         onClick: function () {
-                          setPendingPicker(Object.assign({}, pk, { sessionMode: 'new', targetSessionId: '', openMenu: '', error: '' }))
-                        }
-                      }, '新建会话'),
-                      h('button', {
-                        type: 'button',
-                        className: 'dtb-brain-focuschip ' + (pk.sessionMode === 'pick' ? 'on' : 'next') + (pk.openMenu === 'session' ? ' open' : ''),
-                        title: wsSessions.length ? '选择该工作区已有会话（' + wsSessions.length + ' 个）' : '该工作区暂无已有会话',
-                        onClick: function () {
-                          if (!wsSessions.length) return
-                          var isOpen = pk.openMenu === 'session'
-                          setPendingPicker(Object.assign({}, pk, {
-                            sessionMode: 'pick',
-                            targetSessionId: pk.targetSessionId || wsSessions[0].sessionId,
-                            openMenu: isOpen ? '' : 'session',
-                            error: ''
-                          }))
+                          setPendingPicker(Object.assign({}, pk, { sessionMode: 'new', targetSessionId: '', error: '' }))
                         }
                       },
-                        pk.sessionMode === 'pick' && pickedSessObj ? pickedSessObj.title : '已有会话',
-                        h('b', {}, String(wsSessions.length)))),
-                    pk.openMenu === 'session'
-                      ? h('div', { className: 'dtb-pending-chipmenu', role: 'menu', 'aria-label': '选择已有会话' },
-                          wsSessions.length
-                            ? wsSessions.map(function (s) {
-                                var isOn = s.sessionId === pk.targetSessionId
-                                return h('button', {
-                                  key: 'pk-sess-' + s.sessionId,
-                                  type: 'button',
-                                  role: 'menuitemradio',
-                                  className: 'dtb-brain-focusopt' + (isOn ? ' on' : ''),
-                                  title: s.title,
-                                  onClick: function () {
-                                    setPendingPicker(Object.assign({}, pk, {
-                                      sessionMode: 'pick',
-                                      targetSessionId: s.sessionId,
-                                      openMenu: '',
-                                      error: ''
-                                    }))
-                                  }
-                                }, h('span', {}, s.title), s.updatedAt ? h('b', {}, fmtClock(s.updatedAt)) : null)
-                              })
-                            : h('div', { className: 'dtb-brain-focusempty' }, '该工作区暂无已有会话'))
-                      : null)),
+                        h('span', { className: 'dtb-pending-row-lead', 'aria-hidden': 'true' }, '＋'),
+                        h('span', { className: 'dtb-pending-row-main' },
+                          h('span', { className: 'dtb-pending-row-title' }, '新建会话')),
+                        pk.sessionMode === 'new' ? h('span', { className: 'dtb-pending-row-check', 'aria-hidden': 'true' }, '✓') : null),
+                      visibleSessions.length
+                        ? visibleSessions.map(function (s) {
+                            var isOn = pk.sessionMode === 'pick' && s.sessionId === pk.targetSessionId
+                            return h('div', {
+                              key: 'pk-sess-' + s.sessionId,
+                              role: 'menuitemradio',
+                              'aria-checked': isOn ? 'true' : 'false',
+                              className: 'dtb-pending-row' + (isOn ? ' on' : ''),
+                              title: s.title,
+                              onClick: function () {
+                                setPendingPicker(Object.assign({}, pk, {
+                                  sessionMode: 'pick',
+                                  targetSessionId: s.sessionId,
+                                  error: ''
+                                }))
+                              }
+                            },
+                              s.running
+                                ? h('span', { className: 'dtb-pending-run', title: '运行中', 'aria-label': '运行中' })
+                                : h('span', { className: 'dtb-pending-toggle-pad', 'aria-hidden': 'true' }),
+                              h('span', { className: 'dtb-pending-row-main' },
+                                h('span', { className: 'dtb-pending-row-title' }, s.title)),
+                              s.updatedAt ? h('span', { className: 'dtb-pending-row-meta' }, fmtClock(s.updatedAt)) : null,
+                              isOn ? h('span', { className: 'dtb-pending-row-check', 'aria-hidden': 'true' }, '✓') : null)
+                          })
+                        : h('div', { className: 'dtb-pending-empty' },
+                            wsSessions.length ? '没有匹配的会话' : '该工作区暂无未归档会话')))),
+
           pk.error ? h('div', { className: 'dtb-pending-picker-err' }, pk.error) : null,
           h('div', { className: 'dtb-pending-picker-foot' },
-            h('button', {
-              type: 'button',
-              className: 'dtb-src-switch',
-              disabled: sourcesBusy,
-              onClick: function () { setPendingPicker(null) }
-            }, '取消'),
-            h('button', {
-              type: 'button',
-              className: 'dtb-src-switch on',
-              disabled: sourcesBusy,
-              onClick: submitPendingPicker
-            }, pk.wsMode === 'new' ? '新建并落卡' : (pk.sessionMode === 'pick' ? '落入所选会话' : '确认落卡'))))
+            h('span', { className: 'dtb-pending-picker-summary', title: summaryText }, summaryText),
+            h('div', { className: 'dtb-pending-picker-btns' },
+              h('button', {
+                type: 'button',
+                className: 'dtb-src-switch',
+                disabled: sourcesBusy,
+                onClick: function () { setPendingPicker(null) }
+              }, '取消'),
+              h('button', {
+                type: 'button',
+                className: 'dtb-src-switch on',
+                disabled: sourcesBusy,
+                onClick: submitPendingPicker
+              }, pk.wsMode === 'new' ? '新建并落卡' : (pk.sessionMode === 'pick' ? '落入所选会话' : '确认落卡')))))
       }
 
       useEffect(function () {
@@ -19123,19 +20146,25 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
         }
       }, [brainBgMenu])
 
-      /* 子脑图候选面板：点别处或按 Esc 收起（与背景菜单同一套写法）。 */
+      /* 子脑图候选面板：点别处或按 Esc 收起（搜索框有词时首次 Esc 先清空搜索词）。 */
       useEffect(function () {
         if (!brainFocusMenuOpen) return
         function onDown(event) {
           if (event.target && event.target.closest && event.target.closest('.dtb-brain-focusbar')) return
+          if (event.target && event.target.closest && event.target.closest('.dtb-brain-focusgroup')) return
           if (event.target && event.target.closest && event.target.closest('.dtb-brain-focustrigger')) return
-          setBrainFocusMenuOpen(false)
-          setBrainFocusMenuLevel(-1)
+          closeBrainFocusMenu()
         }
         function onKey(event) {
           if (event.key !== 'Escape') return
-          setBrainFocusMenuOpen(false)
-          setBrainFocusMenuLevel(-1)
+          if (brainFocusSearchRef.current && brainFocusSearchRef.current.value) {
+            event.preventDefault()
+            event.stopPropagation()
+            setBrainFocusSearch('')
+            setBrainFocusHighlight(0)
+            return
+          }
+          closeBrainFocusMenu()
         }
         document.addEventListener('pointerdown', onDown, true)
         document.addEventListener('keydown', onKey, true)
@@ -19460,7 +20489,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
               setWorkspaceRegistryState(result)
               loadSkills()
               setNotice(parentId ? '已新建子工作区并挂到当前工作区下' : '已新建工作区')
-              setInterval(function () { refreshWorkspaceRegistry().catch(function () {}) }, 1200)
+              setTimeout(function () { refreshWorkspaceRegistry().catch(function () {}) }, 1200)
             }, function (error) {
               setNotice('工作区已建好，但层级未写入中枢：' +
                 ((error && error.message) || '请在大脑页把该工作区拖到目标工作区上重试'))
@@ -20554,6 +21583,20 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           task.error ? h('div', { className: 'dtb-brain-rename-error', role: 'alert' }, task.error) : null,
           h('div', { className: 'dtb-brain-rename-actions' },
             task.editingId ? null : renderAttachButton('newtask'),
+            renderVoiceMicButton({
+              target: 'newtask',
+              variant: 'modal',
+              disabled: task.busy,
+              textareaRef: newTaskTextareaRef,
+              applyTranscript: function (recognized, selStart, selEnd, setCursor) {
+                setBrainNewTask(function (prev) {
+                  if (!prev) return prev
+                  var inserted = voiceInsertAtCursor(prev.text, recognized, selStart, selEnd)
+                  if (setCursor) setCursor(inserted.cursor)
+                  return Object.assign({}, prev, { text: inserted.text, error: '' })
+                })
+              }
+            }),
             h('span', { className: 'dtb-brain-task-gap' }),
             h('button', {
               className: 'dtb-btn',
@@ -21949,6 +22992,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
             : null,
           h('div', { className: 'dtb-ingress-row' },
             h('textarea', {
+              ref: ingressTextareaRef,
               className: 'dtb-ingress-input',
               rows: 1,
               placeholder: '一句话说需求，Enter 提交，Ctrl+Enter 换行；图片/文件直接粘贴，工作区由中枢判定',
@@ -21976,6 +23020,18 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                 submitIngress('')
               },
               'aria-label': '一句话需求'
+            }),
+            renderVoiceMicButton({
+              target: 'ingress',
+              disabled: ingressBusy,
+              textareaRef: ingressTextareaRef,
+              applyTranscript: function (recognized, selStart, selEnd, setCursor) {
+                setIngressText(function (prev) {
+                  var inserted = voiceInsertAtCursor(prev, recognized, selStart, selEnd)
+                  if (setCursor) setCursor(inserted.cursor)
+                  return inserted.text
+                })
+              }
             }),
             h('button', {
               className: 'dtb-ingress-send',
@@ -23667,6 +24723,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
             h('strong', {}, '补充引导'),
             h('div', { className: 'dtb-brain-side-path' }, guide.title),
             h('textarea', {
+              ref: guideTextareaRef,
               className: 'dtb-brain-alias-input',
               style: { minHeight: '96px', resize: 'vertical', lineHeight: '1.6' },
               'aria-label': '要补充的引导',
@@ -23688,6 +24745,21 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
             }),
             guide.error ? h('div', { className: 'dtb-brain-rename-error', role: 'alert' }, guide.error) : null,
             h('div', { className: 'dtb-brain-rename-actions' },
+              renderVoiceMicButton({
+                target: 'guide',
+                variant: 'modal',
+                pushLeft: true,
+                disabled: guide.busy,
+                textareaRef: guideTextareaRef,
+                applyTranscript: function (recognized, selStart, selEnd, setCursor) {
+                  setBrainDoneGuide(function (prev) {
+                    if (!prev) return prev
+                    var inserted = voiceInsertAtCursor(prev.draft, recognized, selStart, selEnd)
+                    if (setCursor) setCursor(inserted.cursor)
+                    return Object.assign({}, prev, { draft: inserted.text, error: '' })
+                  })
+                }
+              }),
               h('button', { className: 'dtb-btn', type: 'button', disabled: guide.busy, onClick: cancel }, '取消'),
               h('button', {
                 className: 'dtb-btn primary', type: 'submit',
@@ -24085,6 +25157,20 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
               /* 模型与推理强度位：原生会话走 session.selectModel，ACP 会话走 dsh-ntr 的
                * session/chat-model-set 与 session/chat-effort-set，改动立即切到该会话。 */
               h('div', { className: 'dtb-brain-follow-foot' },
+                renderVoiceMicButton({
+                  target: 'follow',
+                  variant: 'compact',
+                  pushLeft: true,
+                  disabled: brainFollowSending,
+                  textareaRef: followTextareaRef,
+                  applyTranscript: function (recognized, selStart, selEnd, setCursor) {
+                    setBrainFollowDraft(function (prev) {
+                      var inserted = voiceInsertAtCursor(prev, recognized, selStart, selEnd)
+                      if (setCursor) setCursor(inserted.cursor)
+                      return inserted.text
+                    })
+                  }
+                }),
                 followIsAcp
                   ? [
                       h('span', {
@@ -24791,10 +25877,10 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                     renderPendingPicker(row))
                 }))
           : null
-        /* ── 子脑图筛选器（层层筛选，工作区脑图与贾维斯 3D 视图共用） ─────────
-         * 一颗「总网」+ 当前选中链上的每一级 + 「下一级工作区」。
-         * 点链上某一级 = 改这一级；点下一级 = 继续往里钻；
-         * 候选始终取自完整网络（hubProbe），不受当前子脑图影响。 */
+        /* ── 子脑图筛选器（单弹层「搜索 + 面包屑 + 树形直选」，工作区脑图 / 记忆图谱 / 贾维斯共用） ──
+         * 点触发器一步展开完整候选：顶部可跨层搜索直达、中间面包屑点击直退上级、
+         * 下方树形列表默认展开到当前子网，点名称一步切换并自动收起，点 ▸/▾ 原地展开子工作区；
+         * 处于子网时触发器右侧附一键 × 回到总网。候选始终取自完整网络（hubProbe）。 */
         var brainRootIds = (layout.rootIds && layout.rootIds.length ? layout.rootIds : [])
         var focusProbe = hubProbe || {}
         var focusItems = Array.isArray(focusProbe.items) ? focusProbe.items : []
@@ -24834,7 +25920,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           focusCursor = focusParentOf[focusCursor] || ''
         }
         /* 「其他工作区」不是真实工作区节点，focusById 里没有它；仍在链上占一格，
-         * 让触发器与面板显示为已选中的「其他工作区」本级。 */
+         * 让触发器与面包屑显示为已选中的「其他工作区」本级。 */
         if (focusRootNow === OTHER_PROJECTS_FOCUS_ID) focusChain.push(OTHER_PROJECTS_FOCUS_ID)
         function focusOptionsOf(depth) {
           /* 第 0 级用完整网络的根节点，别跟着当前视图的「只看今天」等过滤走。
@@ -24851,78 +25937,182 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
         function focusLevelName(depth) {
           return depth <= 0 ? '母工作区' : depth === 1 ? '次一级工作区' : '更深一级'
         }
-        var focusChainChips = focusChain.map(function (id, depth) {
-          var open = brainFocusMenuLevel === depth
-          return h('button', {
-            key: 'focus-chain-' + id,
+        /* 统计每棵子树内正在运行的对话数，在树形列表里点亮小绿点。 */
+        var focusSubtreeRunning = {}
+        Object.keys(running || {}).forEach(function (rid) {
+          var cnt = Number(running[rid]) || 0
+          if (!cnt) return
+          if (focusOuterSet[rid]) {
+            focusSubtreeRunning[OTHER_PROJECTS_FOCUS_ID] = (focusSubtreeRunning[OTHER_PROJECTS_FOCUS_ID] || 0) + cnt
+          }
+          var cur = rid
+          var g = 0
+          while (cur && g++ < 40) {
+            focusSubtreeRunning[cur] = (focusSubtreeRunning[cur] || 0) + cnt
+            cur = focusParentOf[cur] || ''
+          }
+        })
+        function selectFocusTarget(id) {
+          closeBrainFocusMenu()
+          focusBrainRoot(id)
+        }
+        /* 贾维斯界面始终保持总网外圈轨道，不切换子网：
+         * 选择工作区时效果与点击「已执行任务」一致——高亮该工作区最近运行的会话，
+         * 并同步切换会话详情页与回复详情页。 */
+        var jarvisSelSessionObj = (brainPickSession && sessionList && sessionList.byId) ? sessionList.byId[brainPickSession] : null
+        var jarvisActiveWs = jarvisOpen
+          ? ((jarvisSelSessionObj ? (sessionWorkspaceId(jarvisSelSessionObj) || brainOwner(jarvisSelSessionObj)) : '') || brainPick || '')
+          : ''
+        var jarvisActiveChain = []
+        if (jarvisOpen && jarvisActiveWs) {
+          var jCur = jarvisActiveWs
+          var jGuard = 0
+          while (jCur && focusById[jCur] && jGuard++ < 40) {
+            jarvisActiveChain.unshift(jCur)
+            jCur = focusParentOf[jCur] || ''
+          }
+        }
+        function selectJarvisFocusTarget(id) {
+          if (id === OTHER_PROJECTS_FOCUS_ID) {
+            var curOpen = Object.prototype.hasOwnProperty.call(brainFocusExpanded, OTHER_PROJECTS_FOCUS_ID)
+              ? !!brainFocusExpanded[OTHER_PROJECTS_FOCUS_ID]
+              : !!focusOuterSet[jarvisActiveWs]
+            toggleFocusExpand(OTHER_PROJECTS_FOCUS_ID, !curOpen)
+            return
+          }
+          closeBrainFocusMenu()
+          if (!id) {
+            setBrainPick('')
+            setBrainPickSession('')
+            return
+          }
+          var picked = brainPickLatestWorkspaceSession(id, focusKids, sessionList, archivedSet, brainOwner, brainSessionHasExecution, brainAcpRuns)
+          ensureBrainWorkbench()
+          setBrainPick(id)
+          if (picked.sessionId) {
+            setBrainPickSession(picked.sessionId)
+            setBrainReplyOpen(true)
+          } else {
+            /* 该工作区没有活跃对话框：清掉会话选中态，让左上详情由「会话详情」切换为「工作区详情」，
+             * 同时同步工作区详情里的名称/职责草稿，并在贾维斯外圈高亮并转正该工作区本身。 */
+            var wsMeta = focusById[id] || null
+            setBrainPickSession('')
+            setBrainSessionSwitchOpen(false)
+            setBrainAliasDraft((wsMeta && wsMeta.alias) || '')
+            setBrainAliasError('')
+            setBrainIdentityDraft((wsMeta && wsMeta.identity) || '')
+            setBrainIdentityError('')
+          }
+        }
+        function handleFocusPick(id) {
+          if (jarvisOpen) selectJarvisFocusTarget(id)
+          else selectFocusTarget(id)
+        }
+        function toggleFocusExpand(id, nextOpen) {
+          setBrainFocusExpanded(function (prev) {
+            var next = Object.assign({}, prev)
+            next[id] = !!nextOpen
+            return next
+          })
+        }
+        var activeFocusId = jarvisOpen ? jarvisActiveWs : focusRootNow
+        var activeFocusChain = jarvisOpen ? jarvisActiveChain : focusChain
+        var focusPathText = activeFocusChain.length
+          ? activeFocusChain.map(function (id) { return wsLabel(id) }).join(' / ')
+          : '总网'
+        var focusTreeRows = brainFocusMenuOpen ? brainFocusTreeRows({
+          rootIds: focusOptionsOf(0),
+          kids: focusKids,
+          parentOf: focusParentOf,
+          labelOf: wsLabel,
+          countOf: focusCount,
+          outerIds: focusOuterIds,
+          showOthers: cockpitShowOthers,
+          otherGroupId: OTHER_PROJECTS_FOCUS_ID,
+          focusRootNow: activeFocusId,
+          expanded: brainFocusExpanded,
+          query: brainFocusSearch,
+          runningOf: focusSubtreeRunning,
+          totalCount: focusItems.length,
+          expandOtherGroup: !!jarvisOpen
+        }) : []
+        var focusActiveIdx = focusTreeRows.length
+          ? Math.max(0, Math.min(brainFocusHighlight, focusTreeRows.length - 1))
+          : -1
+        function handleFocusKeyDown(event) {
+          if (!focusTreeRows.length) return
+          if (event.key === 'ArrowDown') {
+            event.preventDefault()
+            setBrainFocusHighlight((focusActiveIdx + 1) % focusTreeRows.length)
+            return
+          }
+          if (event.key === 'ArrowUp') {
+            event.preventDefault()
+            setBrainFocusHighlight((focusActiveIdx - 1 + focusTreeRows.length) % focusTreeRows.length)
+            return
+          }
+          if (event.key === 'Enter') {
+            if (focusActiveIdx >= 0 && focusTreeRows[focusActiveIdx]) {
+              event.preventDefault()
+              handleFocusPick(focusTreeRows[focusActiveIdx].id)
+            }
+            return
+          }
+          if (!brainFocusSearch.trim() && focusActiveIdx >= 0 && focusTreeRows[focusActiveIdx]) {
+            var curRow = focusTreeRows[focusActiveIdx]
+            if (event.key === 'ArrowRight' && curRow.hasChildren) {
+              event.preventDefault()
+              if (!curRow.expanded) toggleFocusExpand(curRow.id, true)
+              else if (focusActiveIdx + 1 < focusTreeRows.length) setBrainFocusHighlight(focusActiveIdx + 1)
+              return
+            }
+            if (event.key === 'ArrowLeft') {
+              if (curRow.hasChildren && curRow.expanded) {
+                event.preventDefault()
+                toggleFocusExpand(curRow.id, false)
+              } else if (curRow.parentId) {
+                event.preventDefault()
+                for (var pi = 0; pi < focusTreeRows.length; pi++) {
+                  if (focusTreeRows[pi].id === curRow.parentId) { setBrainFocusHighlight(pi); break }
+                }
+              }
+            }
+          }
+        }
+        /* 触发器：脑图搜索框右侧 & 贾维斯顶栏共用；处于子网/定位态时右侧附一键 × 清除回到总网。 */
+        var brainFocusTrigger = brainRootIds.length ? h('div', { className: 'dtb-brain-focusgroup' + (activeFocusId ? ' scoped' : '') },
+          h('button', {
             type: 'button',
-            className: 'dtb-brain-focuschip on' + (open ? ' open' : ''),
-            title: '「' + wsLabel(id) + '」第 ' + (depth + 1) + ' 级 · 点击换同级工作区',
-            'aria-expanded': open ? 'true' : 'false',
+            className: 'dtb-brain-focustrigger' + (brainFocusMenuOpen ? ' on' : '') + (activeFocusId ? ' has-reset' : ''),
+            title: jarvisOpen
+              ? (activeFocusId ? ('当前定位：' + focusPathText + ' · 点击切换定位工作区（保持总网轨道）') : '总网 · 点击定位工作区并切换最近会话')
+              : (activeFocusId ? ('当前子网：' + focusPathText + ' · 点击切换子脑图') : '当前：总网 · 点击切换子脑图'),
+            'aria-label': jarvisOpen ? '定位工作区' : '切换子脑图',
+            'aria-expanded': brainFocusMenuOpen ? 'true' : 'false',
+            'aria-haspopup': 'dialog',
             onPointerDown: stopEvent,
             onClick: function (event) {
               stopEvent(event)
-              setBrainFocusMenuLevel(open ? -1 : depth)
+              if (brainFocusMenuOpen) closeBrainFocusMenu()
+              else openBrainFocusMenu()
             }
-          }, wsLabel(id), h('b', {}, String(focusCount(id) || 1)))
-        })
-        var focusNextDepth = focusChain.length
-        var focusNextOptions = focusOptionsOf(focusNextDepth)
-        var focusNextChip = focusNextOptions.length ? h('button', {
-          key: 'focus-next',
-          type: 'button',
-          className: 'dtb-brain-focuschip next' + (brainFocusMenuLevel === focusNextDepth ? ' open' : ''),
-          title: '选择' + focusLevelName(focusNextDepth) + '（' + focusNextOptions.length + ' 个）',
-          'aria-expanded': brainFocusMenuLevel === focusNextDepth ? 'true' : 'false',
-          onPointerDown: stopEvent,
-          onClick: function (event) {
-            stopEvent(event)
-            setBrainFocusMenuLevel(brainFocusMenuLevel === focusNextDepth ? -1 : focusNextDepth)
-          }
-        }, focusLevelName(focusNextDepth), h('b', {}, String(focusNextOptions.length))) : null
-        var focusMenu = null
-        if (brainFocusMenuOpen && brainFocusMenuLevel >= 0) {
-          var focusMenuDepth = brainFocusMenuLevel
-          var focusMenuIds = focusOptionsOf(focusMenuDepth)
-          var focusMenuChosen = focusChain[focusMenuDepth] || ''
-          focusMenu = h('div', { className: 'dtb-brain-focusmenu', role: 'menu', 'aria-label': focusLevelName(focusMenuDepth), onPointerDown: stopEvent },
-            focusMenuIds.length ? focusMenuIds.map(function (id) {
-              return h('button', {
-                key: 'focus-opt-' + id,
-                type: 'button',
-                role: 'menuitemradio',
-                className: 'dtb-brain-focusopt' + (id === focusMenuChosen ? ' on' : ''),
-                'aria-checked': id === focusMenuChosen ? 'true' : 'false',
-                title: wsLabel(id),
-                onPointerDown: stopEvent,
-                onClick: function (event) {
-                  stopEvent(event)
-                  setBrainFocusMenuLevel(-1)
-                  focusBrainRoot(id)
-                }
-              }, h('span', {}, wsLabel(id)), h('b', {}, String(focusCount(id) || 1)))
-            }) : h('div', { className: 'dtb-brain-focusempty' }, '没有下一级工作区'))
-        }
-        /* 触发器：脑图搜索框右侧 & 贾维斯顶栏共用，点一下展开层层筛选条。 */
-        var brainFocusTrigger = brainRootIds.length ? h('button', {
-          type: 'button',
-          className: 'dtb-brain-focustrigger' + (brainFocusMenuOpen ? ' on' : ''),
-          title: '切换子脑图：层层筛到某个工作区',
-          'aria-label': '切换子脑图',
-          'aria-expanded': brainFocusMenuOpen ? 'true' : 'false',
-          'aria-haspopup': 'menu',
-          onPointerDown: stopEvent,
-          onClick: function (event) {
-            stopEvent(event)
-            var next = !brainFocusMenuOpen
-            setBrainFocusMenuOpen(next)
-            if (!next) setBrainFocusMenuLevel(-1)
-          }
-        },
-          h('svg', { viewBox: '0 0 20 20', 'aria-hidden': 'true' },
-            h('path', { d: 'M10 2.5 12.6 7.4 18 8.2 14 12.1 15 17.5 10 14.9 5 17.5 6 12.1 2 8.2 7.4 7.4Z' })),
-          h('span', { className: 'dtb-brain-focustrigger-text' }, focusRootNow ? wsLabel(focusRootNow) : '总网'),
-          h('span', { className: 'dtb-brain-focustrigger-caret' + (brainFocusMenuOpen ? ' up' : ''), 'aria-hidden': true }, '▾')) : null
+          },
+            h('svg', { viewBox: '0 0 20 20', 'aria-hidden': 'true' },
+              h('path', { d: 'M10 2.5 12.6 7.4 18 8.2 14 12.1 15 17.5 10 14.9 5 17.5 6 12.1 2 8.2 7.4 7.4Z' })),
+            h('span', { className: 'dtb-brain-focustrigger-text' }, activeFocusId ? wsLabel(activeFocusId) : '总网'),
+            h('span', { className: 'dtb-brain-focustrigger-caret' + (brainFocusMenuOpen ? ' up' : ''), 'aria-hidden': true }, '▾')),
+          activeFocusId ? h('button', {
+            type: 'button',
+            className: 'dtb-brain-focusreset',
+            title: jarvisOpen ? '清除工作区定位' : '一键回到总网',
+            'aria-label': jarvisOpen ? '清除定位' : '回到总网',
+            onPointerDown: stopEvent,
+            onClick: function (event) {
+              stopEvent(event)
+              handleFocusPick('')
+            }
+          }, '×') : null
+        ) : null
         /* 「只看今天跑过的工作区」：只留一个小图标，紧贴子脑图选择器右侧，
          * 说明文字只放进 title（鼠标悬停才出现），开着时靠图标颜色区分。 */
         var brainTodayTrigger = neural ? h('button', {
@@ -24945,21 +26135,119 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
             brainFocusTrigger,
             brainMemoryGraph ? null : brainTodayTrigger)
           : null
-        /* 展开的面板：总网 + 当前链 + 下一级，点哪级就展开哪级的候选。 */
-        var brainFocusBar = brainRootIds.length && brainFocusMenuOpen ? h('div', { className: 'dtb-brain-focusbar' + ((brainMemoryGraph || neural) && !brainSearchOpen ? ' compact' : ''), role: 'menu', 'aria-label': '子脑图筛选', onPointerDown: stopEvent },
-          h('span', { className: 'dtb-brain-focusbar-label' }, '子脑图'),
-          h('button', {
-            key: 'focus-hub',
-            type: 'button',
-            role: 'menuitemradio',
-            className: 'dtb-brain-focuschip hub' + (!focusRootNow ? ' on' : ''),
-            title: '回到完整的脑图（全部母工作区）',
-            'aria-checked': !focusRootNow ? 'true' : 'false',
-            onClick: function (event) { stopEvent(event); setBrainFocusMenuLevel(-1); focusBrainRoot('') }
-          }, '总网'),
-          focusChainChips,
-          focusNextChip,
-          focusMenu
+        /* 展开的一体面板：顶部搜索 + 当前路径面包屑（点上级直退）+ 树形/搜索直选列表。 */
+        var brainFocusBar = brainRootIds.length && brainFocusMenuOpen ? h('div', {
+          className: 'dtb-brain-focusbar' + ((brainMemoryGraph || neural) && !brainSearchOpen ? ' compact' : ''),
+          role: 'dialog',
+          'aria-label': jarvisOpen ? '工作区定位' : '子脑图筛选',
+          onPointerDown: stopEvent,
+          onWheel: stopEvent,
+          onKeyDown: handleFocusKeyDown
+        },
+          h('div', { className: 'dtb-brain-focushead' },
+            h('span', { className: 'dtb-brain-focussearch-icon', 'aria-hidden': 'true' }, '⌕'),
+            h('input', {
+              ref: brainFocusSearchRef,
+              type: 'text',
+              className: 'dtb-brain-focussearch',
+              placeholder: jarvisOpen ? '搜索工作区定位最近会话…' : '搜索工作区直达子网…',
+              'aria-label': jarvisOpen ? '搜索工作区定位最近会话' : '搜索子网或工作区',
+              value: brainFocusSearch,
+              onChange: function (event) {
+                setBrainFocusSearch(event.target.value)
+                setBrainFocusHighlight(0)
+              }
+            }),
+            brainFocusSearch ? h('button', {
+              type: 'button',
+              className: 'dtb-brain-focussearch-clear',
+              title: '清空搜索',
+              'aria-label': '清空搜索',
+              onClick: function (event) {
+                stopEvent(event)
+                setBrainFocusSearch('')
+                setBrainFocusHighlight(0)
+                if (brainFocusSearchRef.current && brainFocusSearchRef.current.focus) {
+                  try { brainFocusSearchRef.current.focus({ preventScroll: true }) } catch (e) { brainFocusSearchRef.current.focus() }
+                }
+              }
+            }, '×') : null
+          ),
+          activeFocusChain.length && !brainFocusSearch.trim() ? h('div', { className: 'dtb-brain-focuscrumb', 'aria-label': jarvisOpen ? '当前工作区路径' : '当前子网路径' },
+            h('button', {
+              key: 'crumb-hub',
+              type: 'button',
+              className: 'dtb-brain-focuscrumb-btn',
+              title: jarvisOpen ? '回到总网（清除定位）' : '回到总网',
+              onClick: function (event) { stopEvent(event); handleFocusPick('') }
+            }, '总网'),
+            activeFocusChain.map(function (cid, idx) {
+              var isLast = idx === activeFocusChain.length - 1
+              return h('span', { key: 'crumb-' + cid, className: 'dtb-brain-focuscrumb-item' },
+                h('span', { className: 'dtb-brain-focuscrumb-sep', 'aria-hidden': 'true' }, '/'),
+                h('button', {
+                  type: 'button',
+                  className: 'dtb-brain-focuscrumb-btn' + (isLast ? ' on' : ''),
+                  title: isLast ? ('当前：' + wsLabel(cid)) : (jarvisOpen ? ('定位到「' + wsLabel(cid) + '」最近会话') : ('切回「' + wsLabel(cid) + '」子网')),
+                  onClick: function (event) { stopEvent(event); handleFocusPick(cid) }
+                }, wsLabel(cid))
+              )
+            })
+          ) : null,
+          h('div', { ref: brainFocusListRef, className: 'dtb-brain-focuslist', role: 'menu' },
+            focusTreeRows.length ? focusTreeRows.map(function (row, rowIdx) {
+              var isCurrent = row.id === (activeFocusId || '')
+              var isHi = rowIdx === focusActiveIdx
+              var padLeft = row.depth > 0 ? (8 + row.depth * 15) : 8
+              return h('div', {
+                key: 'focus-row-' + (row.id || '__hub__'),
+                role: 'menuitemradio',
+                'aria-checked': isCurrent ? 'true' : 'false',
+                className: 'dtb-brain-focusrow' +
+                  (row.kind === 'hub' ? ' hub' : '') +
+                  (row.isOtherGroup ? ' other' : '') +
+                  (isCurrent ? ' on' : '') +
+                  (isHi ? ' hi' : ''),
+                style: { paddingLeft: padLeft + 'px' },
+                title: row.path ? (row.path + ' / ' + row.title) : row.title,
+                onMouseEnter: function () { setBrainFocusHighlight(rowIdx) },
+                onClick: function (event) {
+                  stopEvent(event)
+                  handleFocusPick(row.id)
+                }
+              },
+                row.kind === 'hub'
+                  ? h('span', { className: 'dtb-brain-focusrow-lead', 'aria-hidden': 'true' }, '◎')
+                  : (row.hasChildren
+                      ? h('button', {
+                          type: 'button',
+                          className: 'dtb-brain-focustoggle' + (row.expanded ? ' open' : ''),
+                          title: row.expanded ? '收起子工作区' : '展开子工作区',
+                          'aria-label': row.expanded ? ('收起 ' + row.title) : ('展开 ' + row.title),
+                          'aria-expanded': row.expanded ? 'true' : 'false',
+                          onPointerDown: stopEvent,
+                          onClick: function (event) {
+                            stopEvent(event)
+                            toggleFocusExpand(row.id, !row.expanded)
+                          }
+                        }, '▸')
+                      : h('span', { className: 'dtb-brain-focustoggle-pad', 'aria-hidden': 'true' })),
+                row.running > 0 ? h('span', {
+                  className: 'dtb-brain-focusrun',
+                  title: '正在运行 ' + row.running + ' 个对话',
+                  'aria-label': '运行中'
+                }) : null,
+                h('span', { className: 'dtb-brain-focusrow-main' },
+                  h('span', { className: 'dtb-brain-focusname' }, row.title),
+                  row.path ? h('span', { className: 'dtb-brain-focuspath' }, row.path) : null
+                ),
+                row.count > 0 ? h('b', { className: 'dtb-brain-focuscount' }, String(row.count)) : null,
+                isCurrent ? h('span', { className: 'dtb-brain-focuscheck', 'aria-hidden': 'true' }, '✓') : null
+              )
+            }) : h('div', { className: 'dtb-brain-focusempty' }, '没有匹配的工作区')
+          ),
+          h('div', { className: 'dtb-brain-focusfoot', 'aria-hidden': 'true' },
+            h('span', {}, '↑↓ 选择 · ▸ 展开 · Enter 切换 · Esc 关闭'))
         ) : null
         var jarvisOverlay = jarvisOpen
           ? (function () {
@@ -25213,25 +26501,28 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                *   二轨（外圈主环）   = 全部可运行工作区 + 无连线伴生对话框星光点 ── */
               void jarvisTick
               jarvisRunSidsRef.current = jLiveRuns.map(function (r) { return r.sid })
-              /* 已执行任务等面板选中的会话与所属工作区也点亮并转到正面（与运行态共用高亮机制）。 */
+              /* 已执行任务与工作区定位选中的会话及所属工作区均点亮并优先转正（与运行态共用高亮机制，但不带运行态外部射线）。 */
               var jSelectedSid = brainPickSession || ''
               var jSelObj = findJarvisSession(jSelectedSid)
-              var jSelectedWs = jSelObj ? (sessionWorkspaceId(jSelObj) || brainOwner(jSelObj)) : ''
+              var jSelectedWs = (jSelObj ? (sessionWorkspaceId(jSelObj) || brainOwner(jSelObj)) : '') || brainPick || ''
               var jOrbitWorkspaces = []
               var jOrbitTools = []
               var jOrbitSkills = []
               var jOrbitMemories = []
               var jWsMap = {}, jToolSeen = {}, jSkillSeen = {}, jMemSeen = {}
-              // 1. 先放全量可运行工作区（不再因有运行任务就隐藏其他工作区，不再截断为 4 个）
-              if (Array.isArray(drawItems)) {
-                drawItems.forEach(function (diW) {
+              /* 贾维斯外圈二轨始终固定使用总网（hubProbe），不跟随 2D 子网筛选收缩。 */
+              var jFullItems = (hubProbe && Array.isArray(hubProbe.items) && hubProbe.items.length) ? hubProbe.items : drawItems
+              var jFullSessions = (hubProbe && Array.isArray(hubProbe.sessions)) ? hubProbe.sessions : satList
+              // 1. 先放总网全量工作区
+              if (Array.isArray(jFullItems)) {
+                jFullItems.forEach(function (diW) {
                   if (!diW || !diW.id) return
-                  var entryW = { wsId: diW.id, label: String(diW.title || wsLabel(diW.id) || diW.id).slice(0, 14), sid: '', active: false, running: false, sessions: [], runAgentModels: [] }
+                  var entryW = { wsId: diW.id, label: String(diW.title || wsLabel(diW.id) || diW.id).slice(0, 14), sid: '', active: false, running: false, selected: false, sessions: [], runAgentModels: [] }
                   jWsMap[diW.id] = entryW
                   jOrbitWorkspaces.push(entryW)
                 })
               }
-              // 把脑图同源的可见对话框（satList + 实时运行中的 jLiveRuns）全部挂到对应工作区的伴生卫星
+              // 把总网全部可见对话框（jFullSessions + 实时运行中的 jLiveRuns）挂到对应工作区的伴生卫星
               var jLiveSidSet = {}
               var jLiveRunMap = {}
               jLiveRuns.forEach(function (r) { jLiveSidSet[r.sid] = 1; jLiveRunMap[r.sid] = r })
@@ -25242,17 +26533,17 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                 jChatSeen[sidS] = 1
                 var lit = !!isRunS || !!isLitS
                 var targetW = widS ? jWsMap[widS] : null
-                if (!targetW && lit && (!focusRootNow || sidS === jSelectedSid)) {
+                if (!targetW && lit) {
                   var wKeyFallback = widS || sidS
-                  targetW = jWsMap[wKeyFallback] || { wsId: widS || '', label: String((widS && wsLabel(widS)) || titleS || sidS.slice(0, 10)).slice(0, 14), sid: sidS, active: true, running: !!isRunS, sessions: [], runAgentModels: [] }
+                  targetW = jWsMap[wKeyFallback] || { wsId: widS || '', label: String((widS && wsLabel(widS)) || titleS || sidS.slice(0, 10)).slice(0, 14), sid: sidS, active: true, running: !!isRunS, selected: !!(isLitS && widS && widS === jSelectedWs), sessions: [], runAgentModels: [] }
                   if (!jWsMap[wKeyFallback]) { jWsMap[wKeyFallback] = targetW; jOrbitWorkspaces.unshift(targetW) }
                 }
                 if (!targetW) return
                 jChatTotal += 1
                 if (lit) {
                   targetW.active = true
+                  if (isRunS) targetW.running = true
                   if (isRunS) {
-                    targetW.running = true
                     var liveInfoW = jLiveRunMap[sidS]
                     var amLabelW = liveInfoW && liveInfoW.agentModelLabel ? String(liveInfoW.agentModelLabel).trim() : ''
                     if (amLabelW) {
@@ -25266,8 +26557,8 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                 if (lit) targetW.sessions.unshift(chatItem)
                 else if (targetW.sessions.length < 4) targetW.sessions.push(chatItem)
               }
-              if (Array.isArray(satList)) {
-                satList.forEach(function (sat) {
+              if (Array.isArray(jFullSessions)) {
+                jFullSessions.forEach(function (sat) {
                   if (!sat || sat.fold) return
                   var sidS = sat.id || sat.sessionId || ''
                   var isRunS = !!(sat.running || jLiveSidSet[sidS])
@@ -25279,11 +26570,19 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                 var widR = sObj ? sessionWorkspaceId(sObj) : ''
                 attachOrbitChat(run.sid, widR, run.title, true, false)
               })
-              /* 选中的会话可能不在当前子网或可见卫星里：补挂到对应工作区，保证高亮与转正。 */
+              /* 选中的会话可能因单工作区名额折叠不在 jFullSessions 里：补挂到对应工作区，保证高亮与转正。 */
               if (jSelectedSid && !jChatSeen[jSelectedSid]) {
                 attachOrbitChat(jSelectedSid, jSelectedWs, (jSelObj && (jSelObj.title || jSelObj.displayTitle)) || jSelectedSid.slice(0, 12), false, true)
               }
-              if (jSelectedWs && jWsMap[jSelectedWs]) jWsMap[jSelectedWs].active = true
+              if (jSelectedWs && !jWsMap[jSelectedWs]) {
+                var extraSelW = { wsId: jSelectedWs, label: String(wsLabel(jSelectedWs) || jSelectedWs).slice(0, 14), sid: jSelectedSid || '', active: true, running: false, selected: true, sessions: [], runAgentModels: [] }
+                jWsMap[jSelectedWs] = extraSelW
+                jOrbitWorkspaces.unshift(extraSelW)
+              }
+              if (jSelectedWs && jWsMap[jSelectedWs]) {
+                jWsMap[jSelectedWs].active = true
+                jWsMap[jSelectedWs].selected = true
+              }
               var jActiveSkills = {} // skillName(lower) → sid，反查点亮核内对应的技能弧段
               var jRunActiveSkills = {} // 仅运行态命中的技能（写入 12s 余韵表，避免选中态切会话串台）
               var jExplicitSkills = {} // 明确通过 SKILL.md / <skill_content> / skill 工具命中的原始技能名（供按需补入 ACP 内置技能）
@@ -25673,7 +26972,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
                           if (hit.wsId) setBrainPick(hit.wsId)
                           openBrainSessionMenu(ev, { id: hit.sid, wsId: hit.wsId || '', title: fullTitle, fold: 0 }, { fromJarvis: true })
                         } else if (hit.kind === 'ws' && hit.wsId) {
-                          var wsObj = (Array.isArray(drawItems) ? drawItems.find(function (d) { return d && d.id === hit.wsId }) : null)
+                          var wsObj = (Array.isArray(jFullItems) ? jFullItems.find(function (d) { return d && d.id === hit.wsId }) : null)
                             || { id: hit.wsId, title: wsLabel(hit.wsId) || hit.label || hit.wsId }
                           setBrainPickSession('')
                           setBrainPick(hit.wsId)

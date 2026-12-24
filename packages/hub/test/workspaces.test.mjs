@@ -9,7 +9,8 @@ import { WorkspaceManager, MARKER } from '../lib/workspaces.js'
 import { pathHash } from '../lib/identity.js'
 import { createTask, enqueueTask, claimTask, bindSessionTask, launchReport } from '../lib/ledger.js'
 import { createHttpHandler, API_PREFIX } from '../lib/http.js'
-import { ancestorChain, projectDirFor } from '../../memory/lib/hierarchy/hierarchy.js'
+import { ancestorChain, projectDirFor, readWorkspaces as readMemoryWorkspaces } from '../../memory/lib/hierarchy/hierarchy.js'
+import { readWorkspaces as readSkillWorkspaces } from '../lib/skills.js'
 import { managedWorkspaceFor } from '../../memory/lib/hierarchy/workspace-registry.js'
 
 async function fixture(t, options = {}) {
@@ -267,4 +268,133 @@ test('POST /projects 保留显式父级，并同步落到 workspace_nodes.parent
   })
   assert.equal(again.status, 201)
   assert.equal(f.manager.row('dataset').parent_id, 'agent')
+})
+
+/* 回归（2026-12-24 DSH 0.4.0-alpha.1）：
+ * 宿主 WorkspaceEntity 移除了顶层 .path，改为 defaultEnvironmentId +
+ * registry.environments.mainDirectory(envId)；workspace.json 也改为
+ * tables.environments[envId].resources[0].path。新建子工作区（如 dsh-music）
+ * 必须能被 syncNow / POST /projects / POST /tasks / 技能与记忆工作区读取正常识别。 */
+test('DSH 0.4.0+ defaultEnvironmentId 工作区可正常同步、登记项目、建任务并识别孤儿', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-workspaces-v3-'))
+  const home = path.join(root, 'home')
+  const parentDir = path.join(root, 'plugins')
+  const childDir = path.join(parentDir, 'dsh-music')
+  const goneDir = path.join(root, 'gone-music')
+  fs.mkdirSync(childDir, { recursive: true })
+  fs.mkdirSync(path.join(home, 'storages'), { recursive: true })
+
+  const envMap = new Map([
+    ['env-parent', { id: 'env-parent', resources: [{ kind: 'dir', path: parentDir }] }],
+    ['env-child', { id: 'env-child', resources: [{ kind: 'dir', path: childDir }] }],
+    ['env-gone', { id: 'env-gone', resources: [{ kind: 'dir', path: goneDir }] }],
+  ])
+  const native = [
+    { id: 'ws-parent', title: 'plugins', defaultEnvironmentId: 'env-parent', sessionIds: [] },
+  ]
+  const registry = {
+    environments: {
+      get: (id) => envMap.get(id),
+      mainDirectory: (id) => {
+        const env = envMap.get(id)
+        if (!env) throw new Error('missing env ' + id)
+        return env.resources[0].path
+      }
+    },
+    list: () => native,
+    get: (id) => native.find(w => w.id === id),
+    create: async (dir, title) => {
+      const envId = 'env-' + (envMap.size + 1)
+      envMap.set(envId, { id: envId, resources: [{ kind: 'dir', path: dir }] })
+      const entity = { id: 'ws-' + (native.length + 1), title, defaultEnvironmentId: envId, sessionIds: [] }
+      native.push(entity)
+      return entity
+    },
+    delete: (id) => {
+      const idx = native.findIndex(w => w.id === id)
+      if (idx < 0) return false
+      native.splice(idx, 1)
+      return true
+    }
+  }
+  const db = openHubDb()
+  const warnings = []
+  const manager = new WorkspaceManager({
+    db, home, registry,
+    logger: { warn: (msg) => warnings.push(String(msg)) }
+  })
+  t.after(async () => {
+    await manager.close()
+    db.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  })
+
+  await manager.sync()
+  assert.equal(manager.row('ws-parent').path, parentDir)
+
+  // 新建 DSH 0.4.0 形态子工作区（无 .path 字段）+ 一条缺环境的脏数据，sync 不能被拖垮
+  native.push({ id: 'ws-broken', title: 'broken', defaultEnvironmentId: 'env-missing', sessionIds: [] })
+  native.push({ id: 'ws-child', title: 'dsh-music', defaultEnvironmentId: 'env-child', sessionIds: [] })
+
+  const handler = createHttpHandler({ db, workspaceManager: manager })
+  async function call(route, body) {
+    const req = Readable.from([Buffer.from(JSON.stringify(body))])
+    req.method = 'POST'; req.url = API_PREFIX + route; req.headers = {}
+    let status, value
+    await handler(req, { writeHead: s => status = s, end: chunk => value = JSON.parse(chunk) })
+    return { status, value }
+  }
+
+  // POST /projects 先走 workspaceManager.sync()，不能再抛「workspaceId 与 rootPath 必填」
+  const proj = await call('/projects', {
+    workspaceId: 'ws-child',
+    rootPath: childDir,
+    title: 'dsh-music',
+    parentWorkspaceId: 'ws-parent'
+  })
+  assert.equal(proj.status, 201)
+  assert.equal(proj.value.project.workspaceId, 'ws-child')
+  assert.equal(proj.value.project.rootPath, childDir)
+  assert.equal(manager.row('ws-child').path, childDir)
+  assert.equal(manager.row('ws-child').parent_id, 'ws-parent')
+  assert.ok(warnings.some(msg => msg.includes('ws-broken')), 'missing-path native workspace logs warning instead of crashing sync')
+
+  // 紧接着在新子工作区里创建任务必须成功
+  const createdTask = await call('/tasks', {
+    legacyCardId: 'card-music-1',
+    projectId: proj.value.project.projectId,
+    title: '开发 dsh-music',
+    requirement: '开发 dsh-music',
+    boardColumn: 'todo',
+    enqueue: false,
+    actor: 'board'
+  })
+  assert.equal(createdTask.status, 201)
+  assert.equal(createdTask.value.task.workspaceId, 'ws-child')
+
+  // listOrphanRegistrations 同样兼容无 .path 的 v3 实体
+  native.push({ id: 'ws-gone', title: 'dsh-music', defaultEnvironmentId: 'env-gone', sessionIds: [] })
+  const orphans = manager.listOrphanRegistrations()
+  assert.equal(orphans.length, 1)
+  assert.equal(orphans[0].id, 'ws-gone')
+  assert.equal(orphans[0].path, goneDir)
+  assert.equal(orphans[0].survivorId, 'ws-child')
+
+  // 直接读 v3 workspace.json（无 workspaces.json 托管快照）时，skills 与 memory 模块都能解析路径
+  const rawHome = path.join(root, 'raw-home')
+  fs.mkdirSync(path.join(rawHome, 'storages'), { recursive: true })
+  fs.writeFileSync(path.join(rawHome, 'storages', 'workspace.json'), JSON.stringify({
+    tables: {
+      workspaces: {
+        'ws-child': { title: 'dsh-music', defaultEnvironmentId: 'env-child', sessionIds: [] }
+      },
+      environments: {
+        'env-child': { resources: [{ kind: 'dir', path: childDir }] }
+      }
+    }
+  }), 'utf8')
+  const skillWs = readSkillWorkspaces(rawHome)
+  assert.deepEqual(skillWs, [{ id: 'ws-child', path: childDir, title: 'dsh-music' }])
+  const memWs = readMemoryWorkspaces(rawHome)
+  assert.deepEqual(memWs, [{ id: 'ws-child', path: childDir, title: 'dsh-music' }])
 })

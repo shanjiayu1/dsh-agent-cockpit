@@ -91,9 +91,25 @@ export function readWorkspaces(home = dshHome()) {
   try {
     const raw = JSON.parse(readFileSync(file, 'utf8'))
     const table = raw?.tables?.workspaces ?? {}
-    const list = Object.values(table)
-      .filter((w) => w && typeof w.path === 'string' && w.path !== '')
-      .map((w) => ({ id: String(w.id ?? ''), path: w.path, title: typeof w.title === 'string' && w.title ? w.title : basename(w.path) }))
+    const environments = raw?.tables?.environments ?? {}
+    const resolveDir = (w) => {
+      if (!w || typeof w !== 'object') return ''
+      if (typeof w.path === 'string' && w.path) return w.path
+      const env = w.defaultEnvironmentId ? environments[w.defaultEnvironmentId] : null
+      const resources = env && Array.isArray(env.resources) ? env.resources : []
+      const dir = resources.find((item) => item && item.kind === 'dir' && typeof item.path === 'string' && item.path) || resources[0]
+      return dir && typeof dir.path === 'string' ? dir.path : ''
+    }
+    const list = Object.entries(table)
+      .map(([key, w]) => {
+        const dir = resolveDir(w)
+        return dir ? {
+          id: String(w.id ?? key),
+          path: dir,
+          title: typeof w.title === 'string' && w.title ? w.title : basename(dir)
+        } : null
+      })
+      .filter(Boolean)
     registryCache = { file, mtime: st.mtimeMs, list }
     return list
   } catch {

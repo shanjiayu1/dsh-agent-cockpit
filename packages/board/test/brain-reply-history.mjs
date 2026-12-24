@@ -76,4 +76,29 @@ assert.equal(c.brainReply.sessionId,'other');assert.equal(c.brainReply.turns[0].
 assert.equal(c.brainHistoryLoader.current.sessionId,'other')
 if(cleanup)cleanup()
 assert.equal(c.brainHistoryLoader.current,null)
-console.log('PASS: 124 complete rounds across 60 private pages, native window remains unchanged, overlap deduplication, stable selected reply, retry and abort on session change')
+// DSH 0.4+: remote.session.page renamed to remote.session.events; also survives cold/loading openState.
+c.modelApiSvc={events:async(request,signal)=>{
+  const r=references[request.address.sessionId];r.calls++;r.signal=signal
+  return r.page(request)
+}}
+let readyResolve
+const dsh04={entries:[],hasMore:false,calls:0,released:0,listeners:[],openState:'loading'}
+dsh04.ready=new Promise(resolve=>{readyResolve=resolve})
+dsh04.release=()=>dsh04.released++
+dsh04.binding={
+  eventSource:{getSnapshot:()=>({entries:dsh04.entries,hasMore:dsh04.hasMore}),subscribe:fn=>{dsh04.listeners.push(fn);return()=>{}}},
+  session:{getSnapshot:()=>({hasMore:dsh04.hasMore,openState:dsh04.openState})}
+}
+dsh04.page=async()=>({ok:true,value:{records:rows(3,0),hasMore:false}})
+references['dsh04']=dsh04
+select('dsh04')
+// Simulate events.open() installing tail while openState is still 'loading', then transitioning to 'open'.
+dsh04.entries=rows(2,3);dsh04.hasMore=true
+dsh04.openState='open';readyResolve()
+await until(()=>!c.brainReply.historyLoading&&!c.brainReply.hasMore&&c.brainReply.turns.length===5)
+assert.equal(dsh04.calls,1,'DSH 0.4 remote.session.events pages older turns')
+assert.equal(c.brainReply.turns[0].text,'Request 0')
+assert.equal(c.brainReply.turns[4].text,'Request 4')
+assert.equal(c.brainReply.canLoadHistory,true)
+if(cleanup)cleanup()
+console.log('PASS: 124 complete rounds across 60 private pages, native window remains unchanged, overlap deduplication, stable selected reply, retry, abort on session change, and DSH 0.4 session.events pagination')

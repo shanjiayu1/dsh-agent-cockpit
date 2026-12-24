@@ -45,6 +45,30 @@ function marker(dir) {
 function inside(parent, child) { return pathKey(child).startsWith(pathKey(parent) + '/') }
 function isDriveRoot(dir) { return pathKey(path.parse(path.resolve(dir)).root) === pathKey(dir) }
 function baseName(dir) { try { return path.basename(path.resolve(dir)) } catch { return '' } }
+/* DSH 0.4.0+ 把工作区目录从 WorkspaceEntity.path 挪到了 environments 表里，
+ * 通过 registry.environments.mainDirectory(defaultEnvironmentId) 读取。
+ * 兼容旧版（w.path）与新版（defaultEnvironmentId → environments）。 */
+export function nativeWorkspacePath(registry, w) {
+  if (!w || typeof w !== 'object') return ''
+  if (typeof w.path === 'string' && w.path) return w.path
+  const envId = w.defaultEnvironmentId || (w.record && w.record.defaultEnvironmentId) || ''
+  const environments = registry && registry.environments
+  if (envId && environments) {
+    try {
+      if (typeof environments.mainDirectory === 'function') {
+        const dir = environments.mainDirectory(envId)
+        if (typeof dir === 'string' && dir) return dir
+      }
+      if (typeof environments.get === 'function') {
+        const env = environments.get(envId)
+        const resources = env && Array.isArray(env.resources) ? env.resources : []
+        const dir = resources.find((item) => item && item.kind === 'dir' && typeof item.path === 'string' && item.path) || resources[0]
+        if (dir && typeof dir.path === 'string' && dir.path) return dir.path
+      }
+    } catch { /* 宿主环境表不可读时退回空串，由调用方兜底跳过 */ }
+  }
+  return ''
+}
 
 export class WorkspaceManager {
   constructor({ db, home, registry, agents = null, activity = null, logger = console, scanLimit = 1800, scanDepth = 4, ctx = null, memoryLinkVault = null }) {
@@ -95,6 +119,7 @@ export class WorkspaceManager {
     this.chain = work.catch(error => this.logger.warn?.(`[workspaces] ${error.message}`))
     return work
   }
+  nativePath(w) { return nativeWorkspacePath(this.registry, w) }
   rows() { return this.db.prepare('SELECT * FROM workspace_nodes ORDER BY workspace_id').all() }
   row(id) {
     const row = this.db.prepare('SELECT * FROM workspace_nodes WHERE workspace_id = ?').get(id)
@@ -250,12 +275,17 @@ export class WorkspaceManager {
     for (const w of native) {
       let known = rows.find(r => arr(r.native_ids).includes(w.id))
       if (!known) {
+        const wPath = this.nativePath(w)
+        if (!wPath) {
+          this.logger?.warn?.(`[workspaces] 跳过缺少目录路径的原生工作区：${w.id || w.title || 'unknown'}`)
+          continue
+        }
         // A native registration for a relocated path is absorbed by its marker identity.
-        const marked = marker(w.path)
+        const marked = marker(wPath)
         const byMarker = marked ? rows.find(r => r.workspace_id === marked) : null
         /* marker 只代表「同一目录身份」：同路径或原目录已不在了（搬迁）才吸收。
          * 子目录复制了父目录的 marker 时，两边都真实存在，不能并成一个。 */
-        const samePath = byMarker && pathKey(byMarker.path) === pathKey(w.path)
+        const samePath = byMarker && pathKey(byMarker.path) === pathKey(wPath)
         const relocated = byMarker && !fs.existsSync(byMarker.path)
         if (byMarker && (samePath || relocated)) {
           /* 删掉工作区再加回来会拿到新的 native id：同一目录身份要吸收进
@@ -267,14 +297,14 @@ export class WorkspaceManager {
             .run(w.id, JSON.stringify(ids), JSON.stringify(sessions), byMarker.workspace_id)
           continue
         }
-        const p = registerProject(this.db, { workspaceId: w.id, rootPath: w.path, title: w.title,
+        const p = registerProject(this.db, { workspaceId: w.id, rootPath: wPath, title: w.title,
           memoriesRoot: path.join(this.home, 'memories') })
         this.db.prepare(`INSERT INTO workspace_nodes(workspace_id,project_id,native_id,native_ids,title,path,memory_dir_name,session_ids)
-          VALUES(?,?,?,?,?,?,?,?)`).run(w.id,p.projectId,w.id,JSON.stringify([w.id]),w.title || path.basename(w.path),w.path,p.memoryDirName,JSON.stringify(w.sessionIds || []))
+          VALUES(?,?,?,?,?,?,?,?)`).run(w.id,p.projectId,w.id,JSON.stringify([w.id]),w.title || path.basename(wPath),wPath,p.memoryDirName,JSON.stringify(w.sessionIds || []))
         /* 复制目录会带走父级的 marker；这里把标记改回自己的 id，
          * 否则后续扫描会把它当成别人，落到 pending/missing。 */
         if (marked && marked !== w.id) {
-          try { fs.writeFileSync(path.join(w.path, MARKER), JSON.stringify({ version: 1, workspaceId: w.id }), 'utf8') } catch { /* 只读目录留给下次再修 */ }
+          try { fs.writeFileSync(path.join(wPath, MARKER), JSON.stringify({ version: 1, workspaceId: w.id }), 'utf8') } catch { /* 只读目录留给下次再修 */ }
         }
         rows = this.rows()
       } else {
@@ -539,7 +569,8 @@ export class WorkspaceManager {
      * 提示用户在新目录接续任务。已经跟过来的（carried）不标。 */
     const followsHere = (sid) => nativeIds.some((nid) => {
       const w = this.registry.get(nid)
-      return w && fs.existsSync(w.path) && (w.sessionIds || []).includes(sid)
+      const wPath = this.nativePath(w)
+      return w && wPath && fs.existsSync(wPath) && (w.sessionIds || []).includes(sid)
     })
     const staleSessions = union(arr(r.stale_session_ids), sessions).filter((sid) => !followsHere(sid))
     /* 子工作区随父目录一起换路径：逐个补登记、搬会话，避免子级全部变 stale。 */
@@ -601,7 +632,8 @@ export class WorkspaceManager {
       .run(native.id, JSON.stringify(nativeIds), JSON.stringify(sessions), JSON.stringify(stale), row.workspace_id)
     if (this.registry && typeof this.registry.list === 'function' && typeof this.registry.delete === 'function') {
       for (const w of this.registry.list() || []) {
-        if (w && w.id && w.path && pathKey(w.path) === pathKey(oldPath)) { try { this.registry.delete(w.id) } catch { /* ignore */ } }
+        const wPath = this.nativePath(w)
+        if (w && w.id && wPath && pathKey(wPath) === pathKey(oldPath)) { try { this.registry.delete(w.id) } catch { /* ignore */ } }
       }
     }
   }
@@ -913,8 +945,9 @@ export class WorkspaceManager {
       if (gone === keep) return 0
       let removed = 0
       for (const w of this.registry.list() || []) {
-        if (!w || !w.path || !w.id) continue
-        if (pathKey(w.path) !== gone) continue
+        const wPath = this.nativePath(w)
+        if (!w || !wPath || !w.id) continue
+        if (pathKey(wPath) !== gone) continue
         try { if (this.registry.delete(w.id)) removed++ } catch { /* 条目可能已被宿主回收 */ }
       }
       return removed
@@ -949,18 +982,21 @@ export class WorkspaceManager {
       byTitle.set(key, [...(byTitle.get(key) || []), w])
     }
     for (const w of all) {
-      if (!w || !w.id || !w.path) continue
-      if (fs.existsSync(w.path)) continue                    // ① 目录还在 → 不动
+      const wPath = this.nativePath(w)
+      if (!w || !w.id || !wPath) continue
+      if (fs.existsSync(wPath)) continue                    // ① 目录还在 → 不动
       if ((w.sessionIds || []).length) continue              // ② 还有会话 → 不动
-      const siblings = (byTitle.get(String(w.title || '').trim()) || []).filter((x) => x.id !== w.id && x.path && fs.existsSync(x.path))
+      const siblings = (byTitle.get(String(w.title || '').trim()) || [])
+        .map((x) => ({ x, path: this.nativePath(x) }))
+        .filter((item) => item.x.id !== w.id && item.path && fs.existsSync(item.path))
       if (!siblings.length) continue                         // ③ 没有存活同名条目 → 不动
       out.push({
         id: w.id,
         title: w.title,
-        path: w.path,
-        survivorId: siblings[0].id,
+        path: wPath,
+        survivorId: siblings[0].x.id,
         survivorPath: siblings[0].path,
-        survivorSessions: (siblings[0].sessionIds || []).length,
+        survivorSessions: (siblings[0].x.sessionIds || []).length,
       })
     }
     return out

@@ -27,8 +27,10 @@ assert.match(fn, /var next = id \? \{ mode: 'root', root: String\(id\) \} : \{ m
 assert.match(fn, /setBrainFocusMode\(next\)\s*\n\s*saveBrainFocusMode\(next\.mode, next\.root\)/)
 /* 3) save(false) 会移除 localStorage 键（= 展开可持久） */
 assert.match(source, /function saveBrainCoreCollapsed\(value\) \{\s*try \{\s*if \(value\) localStorage\.setItem\(BRAIN_CORE_COLLAPSED_KEY, '1'\)\s*else localStorage\.removeItem\(BRAIN_CORE_COLLAPSED_KEY\)/)
-/* 4) 筛选器各入口都调 focusBrainRoot */
-assert.match(source, /setBrainFocusMenuLevel\(-1\)\s*\n\s*focusBrainRoot\(id\)/, '筛选项点击走 focusBrainRoot')
-assert.match(source, /focusBrainRoot\(OTHER_PROJECTS_FOCUS_ID\)|focusBrainRoot\(id\)/, '其他工作区项同走 focusBrainRoot')
+/* 4) 2D 脑图筛选器各入口经 handleFocusPick → selectFocusTarget 调 focusBrainRoot */
+assert.match(source, /function selectFocusTarget\(id\) \{\s*\n\s*closeBrainFocusMenu\(\)\s*\n\s*focusBrainRoot\(id\)/, '统一选择入口先收起面板再调 focusBrainRoot')
+assert.match(source, /function handleFocusPick\(id\) \{\s*\n\s*if \(jarvisOpen\) selectJarvisFocusTarget\(id\)\s*\n\s*else selectFocusTarget\(id\)/, '2D 视图走 selectFocusTarget → focusBrainRoot')
+assert.match(source, /handleFocusPick\(row\.id\)/, '树形/搜索筛选项点击走统一分发')
+assert.match(source, /handleFocusPick\(''\)/, '总网/一键重置入口同走统一分发')
 
 console.log('PASS: 切子脑图 /「其他工作区」时若中枢收起则自动展开')

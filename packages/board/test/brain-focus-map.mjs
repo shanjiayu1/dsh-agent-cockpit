@@ -244,27 +244,109 @@ Object.assign(c, {
   assert.match(source, /if \(!replySessionWsTitle && replySessionWs\)/, '回复详情的工作区标题同样要兜底')
 }
 
-/* —— ⑤ 源码约定 —— */
+/* —— ⑤b 单弹层「搜索 + 树形直选」数据模型（brainFocusTreeRows） —— */
+{
+  vm.runInContext(method('brainFocusTreeRows'), c)
+  const kids = TREE
+  const countOf = (id) => {
+    if (id === '__other_projects__') return 2
+    let n = 0
+    const stack = (kids[id] || []).slice()
+    while (stack.length) {
+      const next = stack.pop()
+      n++
+      ;(kids[next] || []).forEach((k) => stack.push(k))
+    }
+    return n
+  }
+  const labelOf = (id) => (id === '__other_projects__' ? '其他工作区' : id)
+  const baseOpts = {
+    rootIds: ROOTS.concat(['__other_projects__']),
+    kids,
+    parentOf: parentOfName,
+    labelOf,
+    countOf,
+    outerIds: ['Daozai', 'Videos'],
+    showOthers: true,
+    otherGroupId: '__other_projects__',
+    focusRootNow: '',
+    expanded: {},
+    query: '',
+    runningOf: { 核心: 1, DSH插件: 1, 'dsh-my-taskboard': 1 },
+    totalCount: Object.keys(TREE).length + 2
+  }
+
+  /* 1) 总网态：首行总网 + 第 0 级根 + 聚合项「其他工作区」，子树默认折叠 */
+  const hubRows = c.brainFocusTreeRows(baseOpts)
+  assert.equal(hubRows[0].id, '', '首行必须是总网')
+  assert.equal(hubRows[0].kind, 'hub')
+  assert.deepEqual(Array.from(hubRows.slice(1), (r) => r.id), ['核心', '科研', '视频', '__other_projects__'],
+    '总网态默认只展到第 0 级 + 其他工作区，不把外层工作区逐个铺出来')
+  assert.equal(hubRows.find((r) => r.id === '核心').hasChildren, true)
+  assert.equal(hubRows.find((r) => r.id === '核心').count, 6, '非叶子计数 = 真实子孙数')
+  assert.equal(hubRows.find((r) => r.id === '核心').running, 1, '运行态向祖先传播')
+  assert.equal(hubRows.find((r) => r.id === '__other_projects__').count, 2, '其他工作区计数 = 外层个数')
+
+  /* 2) 聚焦中间节点时：自动展开其祖先链与自身，叶子节点 count 为 0（绝不伪造 1） */
+  const focusedRows = c.brainFocusTreeRows(Object.assign({}, baseOpts, { focusRootNow: 'DSH插件' }))
+  const fIds = focusedRows.map((r) => r.id)
+  assert.ok(fIds.includes('核心') && fIds.includes('DSH插件') && fIds.includes('dsh-my-taskboard') && fIds.includes('手机app'),
+    '聚焦 DSH插件 时，其祖先「核心」与子级「dsh-my-taskboard」「手机app」应自动展开一步可达')
+  const leafRow = focusedRows.find((r) => r.id === 'dsh-my-taskboard')
+  assert.equal(leafRow.hasChildren, false, '叶子节点无子级')
+  assert.equal(leafRow.count, 0, '叶子节点 count 必须为 0（不伪造 1）')
+  assert.equal(leafRow.depth, 2, '孙节点缩进层级 = 2')
+
+  /* 3) 手动收起/展开覆盖默认展开态 */
+  const manualRows = c.brainFocusTreeRows(Object.assign({}, baseOpts, {
+    focusRootNow: 'DSH插件',
+    expanded: { 核心: false, 科研: true }
+  }))
+  assert.equal(manualRows.some((r) => r.id === 'DSH插件'), false, '手动收起「核心」后隐藏其子级')
+  assert.equal(manualRows.some((r) => r.id === '论文撰写'), true, '手动展开「科研」后原地显示子级')
+
+  /* 4) 搜索模式：跨层级模糊搜索 + 多词匹配 + 名称精确/前缀优先 + 外层项目直达 */
+  const searchDsh = c.brainFocusTreeRows(Object.assign({}, baseOpts, { query: 'dsh' }))
+  assert.deepEqual(Array.from(searchDsh, (r) => r.id), ['DSH插件', 'dsh-my-taskboard', '手机app'],
+    '跨层搜索按「名称命中优先、祖先路径命中随后」排序')
+  assert.equal(searchDsh[0].path, '核心', '搜索结果附带祖先路径')
+  assert.equal(searchDsh[1].path, '核心 / DSH插件', '深层搜索结果附带完整祖先路径')
+
+  const multiToken = c.brainFocusTreeRows(Object.assign({}, baseOpts, { query: '核心 手机' }))
+  assert.deepEqual(Array.from(multiToken, (r) => r.id), ['手机app'], '支持「祖先 + 名称」空格分词搜索')
+
+  const searchOuter = c.brainFocusTreeRows(Object.assign({}, baseOpts, { query: 'daozai' }))
+  assert.deepEqual(Array.from(searchOuter, (r) => r.id), ['Daozai'], '开启外圈时搜索可直接找到外层独立项目')
+  assert.equal(searchOuter[0].path, '其他工作区')
+
+  const hideOuterSearch = c.brainFocusTreeRows(Object.assign({}, baseOpts, { showOthers: false, query: 'daozai' }))
+  assert.equal(hideOuterSearch.length, 0, '关闭外圈显示时搜索不返回外层项目')
+}
+
+/* —— ⑥ 源码约定 —— */
 assert.match(source, /var BRAIN_FOCUS_ROOT_KEY = 'dsh\.my-taskboard\.brain\.focusRoot\.v1'/, '聚焦选择必须持久化')
 assert.match(source, /function readBrainFocusMode\(\)/, '要有三态读取（auto / hub / root）')
 assert.match(source, /if \(raw === 'hub'\) return \{ mode: 'hub', root: '' \}/, '点过「总网」要记住总网')
 assert.match(source, /brainLayout\(showSats, brainCollapsed, ranTodayMap, fullItemCount, focusRootNow\)/,
   '渲染层必须把聚焦的母工作区传给布局')
+assert.match(source, /className: 'dtb-brain-focusgroup'/, '触发器与一键重置按钮包在同一组')
 assert.match(source, /className: 'dtb-brain-focustrigger'/, '子脑图切换器要贴在搜索框右侧')
-assert.match(source, /className: 'dtb-brain-focusbar'/, '展开的候选面板要挂在画布上')
-assert.match(source, /className: 'dtb-brain-focuschip hub'/, '候选面板第一项是「总网」胶囊')
-assert.match(source, /'aria-checked': !focusRootNow \? 'true' : 'false'/, '「总网」胶囊要反映当前是否在总网')
-/* 默认收起，点触发器才展开；选了某一项要自动收起。 */
+assert.match(source, /className: 'dtb-brain-focusreset'/, '处于子网时提供一键回到总网按钮')
+assert.match(source, /className: 'dtb-brain-focusbar'/, '展开的一体筛选面板要挂在画布上')
+assert.match(source, /className: 'dtb-brain-focussearch'/, '单弹层顶部内置跨层搜索框')
+assert.match(source, /className: 'dtb-brain-focuscrumb'/, '处于子网时提供可点击直退的路径面包屑')
+assert.match(source, /className: 'dtb-brain-focuslist'/, '主列表展示总网与树形/搜索候选')
+assert.match(source, /className: 'dtb-brain-focustoggle'/, '有子级的工作区提供原地展开/收起三角')
+assert.match(source, /className: 'dtb-brain-focusrun'/, '运行中的子树在列表里显示状态点')
+assert.doesNotMatch(source, /focusCount\(id\) \|\| 1/, '叶子节点不许再用 || 1 伪造计数')
+/* 默认收起，点触发器一步展开完整列表；选完一项自动收起。 */
 assert.match(source, /var brainFocusMenuOpen = _bfmo\[0\], setBrainFocusMenuOpen = _bfmo\[1\]/, '候选面板要有展开状态')
 assert.match(source, /var _bfmo = useState\(false\)/, '候选面板默认收起')
-assert.match(source, /brainRootIds\.length && brainFocusMenuOpen \? h\('div', \{ className: 'dtb-brain-focusbar'/, '只有展开时才渲染候选面板')
-assert.match(source, /var next = !brainFocusMenuOpen\s*\n\s*setBrainFocusMenuOpen\(next\)/, '点触发器切换展开')
-assert.match(source, /setBrainFocusMenuLevel\(-1\)\s*\n\s*focusBrainRoot\(id\)/, '选完一项收起当前级菜单、面板留着继续往下钻')
-/* 层层筛选：总网 + 当前链（各级可回头换同级）+ 下一级按钮 + 下拉候选。 */
-assert.match(source, /function focusOptionsOf\(depth\)/, '每一级的候选按父链算')
-assert.match(source, /function focusLevelName\(depth\)/, '各级要有人话名字（母工作区 / 次一级 / 更深一级）')
-assert.match(source, /'dtb-brain-focuschip next'/, '未到叶子时要出现「下一级」胶囊')
-assert.match(source, /'dtb-brain-focusmenu'/, '点某一级要展开对应的下拉候选')
+assert.match(source, /brainRootIds\.length && brainFocusMenuOpen \? h\('div', \{[\s\S]{0,120}className: 'dtb-brain-focusbar'/, '只有展开时才渲染候选面板')
+assert.match(source, /if \(brainFocusMenuOpen\) closeBrainFocusMenu\(\)\s*\n\s*else openBrainFocusMenu\(\)/, '点触发器切换展开/收起')
+assert.match(source, /function selectFocusTarget\(id\) \{\s*\n\s*closeBrainFocusMenu\(\)\s*\n\s*focusBrainRoot\(id\)/, '选完任意子网/总网后自动收起面板')
+assert.match(source, /function handleFocusKeyDown\(event\)/, '支持键盘上下选择、左右展折、回车确认')
+assert.match(source, /function focusOptionsOf\(depth\)/, '第 0 级根列表按完整网络算')
 assert.match(source, /function focusCount\(id\)/, '候选要带子孙工作区数量')
 assert.match(source, /var focusCentered = !!\(focusPoint && Math\.hypot/,
   '只有聚焦节点真落在中心时才能把中枢球让出来')
@@ -278,4 +360,4 @@ assert.match(source, /group\.gaps\.push\(siblingGap\(group\.kids\[index - 1\], g
   '块内相邻兄弟的间距按两个对话框轨道圈的弦长算')
 assert.doesNotMatch(source, /function relaxLevel\(/, '不要再退回「整层全局推开」——那会把同一个母工作区的孩子拆散')
 
-console.log('PASS: 子脑图筛选器 —— 母工作区可选、只画该子树、中心落在轨道中心、默认进子脑图、总网不受影响')
+console.log('PASS: 子脑图筛选器 —— 单弹层搜索+树形直选、一键回总网、面包屑直退、叶子零假计数、默认进子脑图、总网不受影响')

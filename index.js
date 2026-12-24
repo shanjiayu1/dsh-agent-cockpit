@@ -310,6 +310,15 @@ export function apply(ctx, rawConfig = {}) {
   if (webServer && typeof webServer.register === 'function') {
     const handler = createCockpitHttpHandler({
       dshHome,
+      speech: {
+        getService: () => {
+          try {
+            return (typeof ctx.get === 'function' ? ctx.get('speechToText') : undefined) || ctx.speechToText || null
+          } catch {
+            return null
+          }
+        },
+      },
       optionalPlugins: {
         getStatus: () => ({
           canOneClickInstall: Boolean(getHostPluginManager()),

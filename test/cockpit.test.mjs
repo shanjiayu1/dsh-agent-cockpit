@@ -731,3 +731,94 @@ test('cockpit-http：optional-plugins/message-hub 安装检测与白名单一键
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('cockpit-http：/speech/status 与 /speech/transcribe 复用宿主 speechToText 并优雅降级', async () => {
+  const dir = makeTempDir()
+  async function invokeSpeech(handler, method, url, payload, contentType = 'application/json') {
+    const buf = payload == null
+      ? null
+      : (Buffer.isBuffer(payload) ? payload : Buffer.from(JSON.stringify(payload), 'utf8'))
+    const req = {
+      method,
+      url,
+      headers: { 'content-type': contentType },
+      on(ev, fn) {
+        if (ev === 'data' && buf) fn(buf)
+        if (ev === 'end') fn()
+      },
+      off() {},
+      destroy() {},
+    }
+    let status = 0
+    let text = ''
+    const res = {
+      writableEnded: false,
+      writeHead(code) { status = code },
+      end(chunk) { this.writableEnded = true; text = String(chunk || '') },
+    }
+    await handler(req, res)
+    return { status, json: JSON.parse(text) }
+  }
+  try {
+    // 1) 未启用官方语音输入服务时：状态返回 available=false，转写返回 503 提示
+    const noSpeechHandler = createCockpitHttpHandler({ dshHome: dir, speech: { getService: () => null } })
+    const s0 = await invokeSpeech(noSpeechHandler, 'GET', '/dsh-agent-cockpit/api/v1/speech/status')
+    assert.equal(s0.status, 200)
+    assert.equal(s0.json.available, false)
+    assert.equal(s0.json.ready, false)
+
+    const t0 = await invokeSpeech(noSpeechHandler, 'POST', '/dsh-agent-cockpit/api/v1/speech/transcribe', { audioBase64: 'AAAA' })
+    assert.equal(t0.status, 503)
+    assert.equal(t0.json.code, 'SPEECH_UNAVAILABLE')
+
+    // 2) 启用官方语音服务且就绪时：校验 WAV 并返回识别文本（二进制 audio/wav + JSON base64 均通过）
+    const wav = Buffer.alloc(64)
+    wav.write('RIFF', 0, 'ascii')
+    wav.writeUInt32LE(56, 4)
+    wav.write('WAVE', 8, 'ascii')
+    wav.write('fmt ', 12, 'ascii')
+    wav.write('data', 36, 'ascii')
+    let capturedBytes = 0
+    const mockSvc = {
+      snapshot: () => ({
+        defaultProviderId: 'sensevoice-local',
+        providers: [{ id: 'sensevoice-local', preparation: { phase: 'ready' } }],
+      }),
+      resolve: ({ audio, language, providerId }) => ({ audio, language, providerId }),
+      transcribe: async (spec) => {
+        capturedBytes = spec.audio.length
+        return { text: '测试语音识别成功', audioSeconds: 1.2, inferenceSeconds: 0.15 }
+      },
+    }
+    const speechHandler = createCockpitHttpHandler({ dshHome: dir, speech: { getService: () => mockSvc } })
+    const s1 = await invokeSpeech(speechHandler, 'GET', '/dsh-agent-cockpit/api/v1/speech/status')
+    assert.equal(s1.status, 200)
+    assert.equal(s1.json.available, true)
+    assert.equal(s1.json.ready, true)
+    assert.equal(s1.json.providerId, 'sensevoice-local')
+
+    // 二进制 audio/wav 方式（前端实际调用路径）
+    const tBin = await invokeSpeech(speechHandler, 'POST', '/dsh-agent-cockpit/api/v1/speech/transcribe', wav, 'audio/wav')
+    assert.equal(tBin.status, 200)
+    assert.equal(tBin.json.ok, true)
+    assert.equal(tBin.json.text, '测试语音识别成功')
+    assert.equal(capturedBytes, 64)
+
+    // JSON base64 方式
+    const t1 = await invokeSpeech(speechHandler, 'POST', '/dsh-agent-cockpit/api/v1/speech/transcribe', {
+      audioBase64: wav.toString('base64'),
+    })
+    assert.equal(t1.status, 200)
+    assert.equal(t1.json.ok, true)
+    assert.equal(t1.json.text, '测试语音识别成功')
+
+    // 非法非 WAV 数据应返回 400
+    const bad = await invokeSpeech(speechHandler, 'POST', '/dsh-agent-cockpit/api/v1/speech/transcribe', {
+      audioBase64: Buffer.from('not-a-wav-file-at-all-012345678901234567890123456789').toString('base64'),
+    })
+    assert.equal(bad.status, 400)
+    assert.equal(bad.json.ok, false)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
