@@ -9,10 +9,11 @@
  * 5. skills（packages/skills）—— 保留 .scoped-skills/ 作用域技能发现
  * 6. obsidian（packages/obsidian）—— 内置 Obsidian 笔记面板与 /obsidian/api 图谱接口（可单独停用）
  */
+import { randomUUID } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 
-import { createCockpitHttpHandler, COCKPIT_API_PREFIX, collectHostTools } from './lib/cockpit-http.js'
+import { createCockpitHttpHandler, COCKPIT_API_PREFIX, collectHostTools, MESSAGE_HUB_PLUGIN } from './lib/cockpit-http.js'
 import { readCockpitConfig, readObsidianPanelVault } from './lib/config.js'
 import { apply as applyHub, inject as hubInject } from './packages/hub/index.js'
 import { apply as applyBoard } from './packages/board/index.js'
@@ -187,10 +188,135 @@ export function apply(ctx, rawConfig = {}) {
     }, 'dsh-agent-cockpit: optional submodules lifecycle')
   }
 
+  /* ── 可选插件一键安装（严格白名单，仅允许安装 MESSAGE_HUB_PLUGIN） ── */
+  const optionalInstallState = {
+    running: false,
+    step: '',
+    ok: null,
+    error: '',
+    needsRestart: false,
+    startedAt: 0,
+    finishedAt: 0,
+  }
+
+  function getHostPluginManager() {
+    try {
+      const mgr = (typeof ctx.get === 'function' ? ctx.get('pluginManager') : undefined) || ctx.pluginManager
+      if (mgr && typeof mgr.installBundle === 'function') return mgr
+    } catch {
+      /* ignore */
+    }
+    return null
+  }
+
+  function formatPluginInstallStep(raw) {
+    const step = String(raw || '').trim()
+    const map = {
+      checking: '正在检查插件包与兼容性…',
+      downloading: '正在从 GitHub 下载 dsh-message-hub…',
+      installing: '正在安装插件依赖…',
+      activating: '正在激活插件…',
+      reconciling: '正在同步 DSH 插件配置…',
+    }
+    return map[step] || (step ? `正在处理：${step}` : '桌面端插件管理器正在安装…')
+  }
+
+  function startOptionalPluginInstall(pluginMeta) {
+    if (!pluginMeta || pluginMeta.spec !== MESSAGE_HUB_PLUGIN.spec) {
+      return { ok: false, canOneClickInstall: false, error: '不支持安装未在白名单内的插件' }
+    }
+    const manager = getHostPluginManager()
+    if (!manager) {
+      return {
+        ok: false,
+        canOneClickInstall: false,
+        error: '当前运行环境不支持页面内自动安装插件，请复制安装地址在 DSH「设置 → 插件」或命令行安装。',
+        install: { ...optionalInstallState },
+      }
+    }
+    if (optionalInstallState.running) {
+      return { ok: true, started: false, canOneClickInstall: true, install: { ...optionalInstallState } }
+    }
+    const requestId = randomUUID()
+    optionalInstallState.running = true
+    optionalInstallState.ok = null
+    optionalInstallState.error = ''
+    optionalInstallState.needsRestart = false
+    optionalInstallState.step = '正在连接 DSH 插件管理器…'
+    optionalInstallState.startedAt = Date.now()
+    optionalInstallState.finishedAt = 0
+
+    let unsubscribe = null
+    try {
+      if (typeof ctx.on === 'function') {
+        const dispose = ctx.on('plugin-manager/update-state', (progress) => {
+          if (progress && progress.requestId === requestId && typeof progress.step === 'string') {
+            optionalInstallState.step = formatPluginInstallStep(progress.step)
+          }
+        })
+        if (typeof dispose === 'function') unsubscribe = dispose
+      }
+    } catch {
+      /* ignore */
+    }
+
+    Promise.resolve()
+      .then(() => manager.installBundle(MESSAGE_HUB_PLUGIN.spec, { requestId }))
+      .then((res) => {
+        if (res && res.application === 'failed') {
+          const code = res.error && (res.error.code || res.error.kind)
+          if (code === 'already-installed') {
+            optionalInstallState.ok = true
+            optionalInstallState.step = '插件已安装，请刷新页面或重启 DSH 使路由生效'
+            optionalInstallState.needsRestart = true
+            return
+          }
+          const msg = (res.error && (res.error.diagnostic || res.error.message)) || '安装失败'
+          optionalInstallState.ok = false
+          optionalInstallState.error = String(msg)
+          optionalInstallState.step = '安装失败'
+          return
+        }
+        optionalInstallState.ok = true
+        optionalInstallState.needsRestart = true
+        optionalInstallState.step = '安装完成！若未立即生效，请刷新页面或重启 DSH'
+        logger.info?.(`[dsh-agent-cockpit] 已通过 pluginManager 安装可选插件 ${MESSAGE_HUB_PLUGIN.spec}`)
+      })
+      .catch((error) => {
+        const msg = String((error && (error.diagnostic || error.message)) || error || '安装失败')
+        if (/already[-_ ]installed/i.test(msg)) {
+          optionalInstallState.ok = true
+          optionalInstallState.step = '插件已安装，请刷新页面或重启 DSH 使路由生效'
+          optionalInstallState.needsRestart = true
+          return
+        }
+        optionalInstallState.ok = false
+        optionalInstallState.error = msg
+        optionalInstallState.step = '安装失败'
+        logger.warn?.(`[dsh-agent-cockpit] 安装可选插件 ${MESSAGE_HUB_PLUGIN.spec} 失败：${msg}`)
+      })
+      .finally(() => {
+        optionalInstallState.running = false
+        optionalInstallState.finishedAt = Date.now()
+        if (typeof unsubscribe === 'function') {
+          try { unsubscribe() } catch { /* ignore */ }
+        }
+      })
+
+    return { ok: true, started: true, canOneClickInstall: true, install: { ...optionalInstallState } }
+  }
+
   // 1. cockpit 私有配置与工具目录接口（config.json + /tools 宿主实时工具清单）
   if (webServer && typeof webServer.register === 'function') {
     const handler = createCockpitHttpHandler({
       dshHome,
+      optionalPlugins: {
+        getStatus: () => ({
+          canOneClickInstall: Boolean(getHostPluginManager()),
+          install: { ...optionalInstallState },
+        }),
+        install: (pluginMeta) => startOptionalPluginInstall(pluginMeta),
+      },
       /* 首次安装的示例工作区：用宿主工作区注册表登记一下，脑图/侧栏才看得到它。 */
       registerSampleWorkspace: async (workspacePath, title) => {
         const registry = (typeof ctx.get === 'function' ? ctx.get('workspaceRegistry') : undefined) || ctx.workspaceRegistry

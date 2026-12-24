@@ -652,3 +652,82 @@ test('client.js：memoryEnabled=false 时跳过内置记忆子客户端，切换
 
   while (parentDisposers.length > 0) parentDisposers.pop()()
 })
+
+test('cockpit-http：optional-plugins/message-hub 安装检测与白名单一键安装', async () => {
+  const dir = makeTempDir()
+  const invokeHttp = async (handler, method, url, body) => {
+    const raw = body !== undefined ? JSON.stringify(body) : ''
+    const req = {
+      method,
+      url,
+      on(ev, fn) {
+        if (ev === 'data' && raw) fn(Buffer.from(raw, 'utf8'))
+        if (ev === 'end') fn()
+      },
+      destroy() {},
+    }
+    let status = 0
+    let text = ''
+    const res = {
+      writeHead(code) { status = code },
+      end(chunk) { text = String(chunk || '') },
+    }
+    await handler(req, res)
+    return { status, json: JSON.parse(text) }
+  }
+  try {
+    const desktopDir = path.join(dir, 'profiles', 'desktop')
+    fs.mkdirSync(desktopDir, { recursive: true })
+    fs.writeFileSync(path.join(desktopDir, 'package.json'), JSON.stringify({
+      name: 'dsh-profile-desktop',
+      dependencies: {},
+      dsh: { profile: { bundles: [] } },
+    }), 'utf8')
+
+    const installedCalls = []
+    const handler = createCockpitHttpHandler({
+      dshHome: dir,
+      optionalPlugins: {
+        getStatus: () => ({ canOneClickInstall: true, install: { running: false, step: '', ok: null, error: '', needsRestart: false } }),
+        install: (meta) => {
+          installedCalls.push(meta.spec)
+          return { ok: true, started: true, canOneClickInstall: true, install: { running: true, step: '安装中…', ok: null, error: '', needsRestart: false } }
+        },
+      },
+    })
+
+    const r1 = await invokeHttp(handler, 'GET', '/dsh-agent-cockpit/api/v1/optional-plugins/message-hub')
+    assert.equal(r1.status, 200)
+    assert.equal(r1.json.ok, true)
+    assert.equal(r1.json.installed, false)
+    assert.equal(r1.json.canOneClickInstall, true)
+    assert.equal(r1.json.spec, 'github:sssjjy/dsh-message-hub')
+
+    // 即使前端传入恶意 spec，也必须忽略并只安装白名单 dsh-message-hub
+    const r2 = await invokeHttp(handler, 'POST', '/dsh-agent-cockpit/api/v1/optional-plugins/message-hub', { spec: 'github:evil/pkg' })
+    assert.equal(r2.status, 200)
+    assert.equal(r2.json.ok, true)
+    assert.deepEqual(installedCalls, ['github:sssjjy/dsh-message-hub'])
+
+    // 写入 dsh-message-hub 后应被识别为已安装
+    fs.writeFileSync(path.join(desktopDir, 'package.json'), JSON.stringify({
+      name: 'dsh-profile-desktop',
+      dependencies: { 'dsh-message-hub': 'github:sssjjy/dsh-message-hub' },
+      dsh: { profile: { bundles: ['dsh-message-hub'] } },
+    }), 'utf8')
+    const r3 = await invokeHttp(handler, 'GET', '/dsh-agent-cockpit/api/v1/optional-plugins/message-hub')
+    assert.equal(r3.json.installed, true)
+    assert.equal(r3.json.installedName, 'dsh-message-hub')
+    assert.equal(r3.json.isLegacy, false)
+
+    // 无 pluginManager 时应干净降级返回提示
+    const fallbackHandler = createCockpitHttpHandler({ dshHome: dir })
+    const r4 = await invokeHttp(fallbackHandler, 'POST', '/dsh-agent-cockpit/api/v1/optional-plugins/message-hub')
+    assert.equal(r4.status, 200)
+    assert.equal(r4.json.ok, false)
+    assert.equal(r4.json.canOneClickInstall, false)
+    assert.equal(r4.json.spec, 'github:sssjjy/dsh-message-hub')
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})

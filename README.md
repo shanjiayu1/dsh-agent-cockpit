@@ -68,7 +68,7 @@
   - 附带独立 MCP Server（`packages/memory/mcp/memory-server.mjs`），可供外部 ACP/MCP 客户端共享同一份记忆库；
   - 支持工作区级 `.scoped-skills/` 隔离技能发现。
 - **可选生态插件联动（均非强依赖）**：
-  - `dsh-wechat`：本机微信/企业微信消息与文件自动入站落卡（通过 `superHubIngest` 契约对接）；
+  - `dsh-message-hub`（消息聚合）：本机微信 / 企业微信消息与文件自动入站落卡（通过 `superHubIngest` 契约对接，支持在「来源」页一键安装与 3 步向导初始化）；
   - `dsh-obsidian-panel`：记忆表层星轨图谱与 Obsidian 面板定位；
   - `dsh-plugin-tts`：任务状态与审批请求语音播报（可在贾维斯设置面板直接开关）。
 

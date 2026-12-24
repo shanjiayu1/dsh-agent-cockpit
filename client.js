@@ -3628,6 +3628,29 @@ __cockpitCapture("board", {
       '.dtb-brain-alias-btn{height:32px;border-radius:8px;font-size:11px;color:var(--brain-text);background:color-mix(in srgb,var(--brain-accent) 12%,transparent)}',
       '.dtb-src-forward{display:flex;align-items:center;gap:8px;padding:8px 0 10px;font-size:12px;cursor:pointer}',
       '.dtb-src-forward-hint{margin-left:auto;color:var(--brain-muted);font-size:11px}',
+      '.dtb-msghub-card{margin-bottom:12px;padding:12px;border:1px solid rgba(90,180,220,.32);border-radius:11px;background:rgba(16,32,48,.55);display:flex;flex-direction:column;gap:8px}',
+      '.dtb-msghub-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;font-weight:600}',
+      '.dtb-msghub-desc{font-size:11.5px;color:var(--brain-muted);line-height:1.55}',
+      '.dtb-msghub-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}',
+      '.dtb-msghub-btn{height:28px;padding:0 11px;border:1px solid rgba(110,190,230,.38);border-radius:7px;background:rgba(48,145,190,.18);color:inherit;font:inherit;font-size:12px;cursor:pointer}',
+      '.dtb-msghub-btn:hover:not(:disabled){background:rgba(60,175,220,.28);border-color:rgba(120,210,245,.6)}',
+      '.dtb-msghub-btn:disabled{opacity:.55;cursor:default}',
+      '.dtb-msghub-btn.primary{border-color:rgba(64,210,150,.65);background:rgba(28,158,108,.28);color:#d7ffed;font-weight:600}',
+      '.dtb-msghub-btn.primary:hover:not(:disabled){background:rgba(34,180,122,.38)}',
+      '.dtb-msghub-btn.ghost{background:transparent;border-color:rgba(120,150,190,.3)}',
+      '.dtb-msghub-steps{display:flex;flex-direction:column;gap:6px}',
+      '.dtb-msghub-step{display:flex;align-items:flex-start;gap:8px;padding:7px 9px;border-radius:8px;background:rgba(8,16,28,.45);border:1px solid rgba(120,150,190,.16);font-size:12px;line-height:1.5}',
+      '.dtb-msghub-dot{width:8px;height:8px;border-radius:50%;margin-top:5px;flex:none;background:#9aa8bc}',
+      '.dtb-msghub-dot.ok{background:#34d399;box-shadow:0 0 0 2px rgba(52,211,153,.2)}',
+      '.dtb-msghub-dot.warn{background:#f59e0b;box-shadow:0 0 0 2px rgba(245,158,11,.2)}',
+      '.dtb-msghub-dot.err{background:#f87171}',
+      '.dtb-msghub-step-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}',
+      '.dtb-msghub-step-title{font-weight:600;display:flex;align-items:center;justify-content:space-between;gap:8px}',
+      '.dtb-msghub-log{margin:4px 0 0;padding:6px 8px;border-radius:6px;background:rgba(4,10,18,.7);border:1px solid rgba(120,150,190,.18);font-family:ui-monospace,Consolas,monospace;font-size:10.5px;line-height:1.45;max-height:110px;overflow:auto;white-space:pre-wrap;word-break:break-all;color:#b8d4e8}',
+      '.dtb-msghub-buf-row{display:flex;align-items:center;gap:8px;padding:5px 7px;border-radius:7px;background:rgba(245,158,11,.08);border:1px solid rgba(245,158,11,.24);font-size:11.5px}',
+      '.dtb-msghub-buf-main{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.dtb-msghub-err{font-size:11.5px;color:#fca5a5;line-height:1.5}',
+      '.dtb-msghub-ok{font-size:11.5px;color:#6ee7b7;line-height:1.5}',
       '.dtb-src-map{margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid rgba(120,150,190,.22);display:flex;flex-direction:column;gap:6px}',
       '.dtb-src-map-head{font-size:13px;font-weight:600}',
       '.dtb-src-map-sub{font-size:11px;color:var(--brain-muted);line-height:1.5}',
@@ -4532,6 +4555,13 @@ __cockpitCapture("board", {
       '.dtb-theme-app .dtb-skill-panel{border:var(--dtb-border-w) solid var(--dtb-ink)!important;background:var(--dtb-card)!important;box-shadow:var(--dtb-shadow-lg)!important;border-radius:var(--dtb-radius)!important;color:var(--dtb-ink)!important}',
       '.dtb-theme-app .dtb-src-modal-head{color:var(--dtb-ink)!important;font-family:var(--dtb-font-display)!important;font-weight:800!important}',
       '.dtb-theme-app .dtb-src-modal-body{border:var(--dtb-border-w) solid var(--dtb-ink)!important;background:var(--dtb-card)!important;box-shadow:var(--dtb-shadow-lg)!important;color:var(--dtb-ink)!important;border-radius:var(--dtb-radius)!important}',
+      '.dtb-theme-app .dtb-msghub-card{border:1.5px solid var(--dtb-ink)!important;background:var(--dtb-paper)!important;color:var(--dtb-ink)!important}',
+      '.dtb-theme-app .dtb-msghub-step{background:var(--dtb-card)!important;border-color:rgba(29,27,58,.18)!important;color:var(--dtb-ink)!important}',
+      '.dtb-theme-app .dtb-msghub-btn{border:1.5px solid var(--dtb-ink)!important;background:var(--dtb-card)!important;color:var(--dtb-ink)!important}',
+      '.dtb-theme-app .dtb-msghub-btn.primary{background:var(--dtb-accent)!important;color:var(--dtb-ink)!important}',
+      '.dtb-theme-app .dtb-msghub-log{background:var(--dtb-paper-deep)!important;color:var(--dtb-ink)!important;border-color:rgba(29,27,58,.2)!important}',
+      '.dtb-theme-app .dtb-msghub-err{color:#b91c1c!important}',
+      '.dtb-theme-app .dtb-msghub-ok{color:#047857!important}',
       '.dtb-theme-app .dtb-brain text,.dtb-theme-app .dtb-brain-title,.dtb-theme-app .dtb-brain-label{text-shadow:none!important}',
       /* 两栏内文：小标题、路径、字号条、过程行都换成贴纸语言 */
       '.dtb-theme-app .dtb-brain .dtb-brain-replybox-title,.dtb-theme-app .dtb-brain .dtb-brain-side-kicker{font-family:var(--dtb-font-display)!important;font-weight:800!important;font-size:11.5px!important;letter-spacing:.1em!important;color:var(--dtb-ink-2)!important}',
@@ -13812,6 +13842,28 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
       var _fwb = useState(false)
       var forwardBusy = _fwb[0]
       var setForwardBusy = _fwb[1]
+      /* 消息聚合插件（dsh-message-hub）安装与 3 步向导状态。 */
+      var _mhi = useState({
+        loaded: false,
+        installed: false,
+        installedName: '',
+        canOneClickInstall: false,
+        spec: 'github:sssjjy/dsh-message-hub',
+        repoUrl: 'https://github.com/sssjjy/dsh-message-hub',
+        cliCommand: 'dsh plugin add github:sssjjy/dsh-message-hub',
+        install: { running: false, step: '', ok: null, error: '', needsRestart: false }
+      })
+      var msgHubInstall = _mhi[0]
+      var setMsgHubInstall = _mhi[1]
+      var _mhr = useState({ loaded: false, available: false, legacy: false })
+      var msgHubReady = _mhr[0]
+      var setMsgHubReady = _mhr[1]
+      var _mhv = useState(false)
+      var msgHubIncludeVoice = _mhv[0]
+      var setMsgHubIncludeVoice = _mhv[1]
+      var _mhact = useState('')
+      var msgHubActionBusy = _mhact[0]
+      var setMsgHubActionBusy = _mhact[1]
       /* 需求进了待确认队列时，附件先寄存在 pending:<id> 下，落卡后再转到卡片上。 */
       var ingressPendingRef = useRef('')
       var _ig3 = useState(null)
@@ -15592,9 +15644,9 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           if (jarvisPollRef.current) { clearInterval(jarvisPollRef.current); jarvisPollRef.current = 0 }
         }
       }, [])
-      /* 探测 dsh-wechat 可选插件：仅在用户进入来源/绑定/落卡入口时提醒，不阻塞主流程。 */
+      /* 探测消息聚合可选插件（dsh-message-hub，兼容旧名 dsh-wechat）：仅在用户进入来源/绑定/落卡入口时提醒，不阻塞主流程。 */
       function cockpitWechatInstallHint(contextLabel) {
-        return '未检测到 dsh-wechat 插件：如需使用「' + contextLabel + '」，请先安装并启用可选插件 dsh-wechat（仅本机微信落卡与信息来源订阅需要，不影响脑图、中枢任务和记忆）'
+        return '未检测到消息聚合插件（dsh-message-hub）：如需使用「' + contextLabel + '」，可在「来源」页一键安装 dsh-message-hub（仅本机微信/企业微信落卡需要，不影响脑图、中枢任务和记忆）'
       }
       function cockpitNotifyIfWechatMissing(contextLabel) {
         return fetch('/wechat/subscriptions', { cache: 'no-store' })
@@ -15614,6 +15666,205 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
             return false
           })
       }
+
+      function loadMsgHubState() {
+        var p1 = fetch('/dsh-agent-cockpit/api/v1/optional-plugins/message-hub', { cache: 'no-store' })
+          .then(function (res) { return res && res.ok ? res.json().catch(function () { return null }) : null })
+          .then(function (data) {
+            if (data && data.ok !== undefined) {
+              setMsgHubInstall(function (prev) {
+                return Object.assign({}, prev, data, { loaded: true })
+              })
+            }
+          })
+          .catch(function () {})
+
+        var p2 = fetch('/wechat/readiness', { cache: 'no-store' })
+          .then(function (res) {
+            if (res && res.ok) return res.json().catch(function () { return null })
+            return null
+          })
+          .then(function (data) {
+            if (data && data.ok) {
+              setMsgHubReady(Object.assign({ loaded: true, available: true, legacy: false }, data))
+              if (data.forward && typeof data.forward.enabled === 'boolean') {
+                setForwardEnabled(data.forward.enabled)
+              }
+              return
+            }
+            return fetch('/wechat/status', { cache: 'no-store' })
+              .then(function (r2) { return r2 && r2.ok ? r2.json().catch(function () { return null }) : null })
+              .then(function (st) {
+                if (st && typeof st.venvExists === 'boolean') {
+                  setMsgHubReady({
+                    loaded: true,
+                    available: true,
+                    legacy: !st.plugin || st.plugin === 'dsh-wechat',
+                    plugin: st.plugin || 'dsh-wechat',
+                    supportedPlatform: true,
+                    venvExists: st.venvExists,
+                    sidecar: { state: st.state || 'idle', ready: !!st.ok, error: st.error || '', hint: st.hint || '' },
+                    clients: null,
+                    subscriptions: { count: ingressSourceCands.length, hasFilehelper: ingressSourceCands.some(function (it) { return it && it.source === 'wechat' && it.username === 'filehelper' }) },
+                    forward: { enabled: forwardEnabled, hubAvailable: true, buffered: [] },
+                    setup: { running: false, step: '', ok: null, error: '', logs: [] }
+                  })
+                } else {
+                  setMsgHubReady({ loaded: true, available: false, legacy: false })
+                }
+              })
+              .catch(function () { setMsgHubReady({ loaded: true, available: false, legacy: false }) })
+          })
+          .catch(function () { setMsgHubReady({ loaded: true, available: false, legacy: false }) })
+
+        return Promise.all([p1, p2])
+      }
+
+      function installMsgHubPlugin() {
+        if (msgHubActionBusy === 'install') return
+        setMsgHubActionBusy('install')
+        fetch('/dsh-agent-cockpit/api/v1/optional-plugins/message-hub', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({})
+        })
+          .then(function (res) { return res.json().catch(function () { return null }) })
+          .then(function (data) {
+            if (data) {
+              setMsgHubInstall(function (prev) {
+                return Object.assign({}, prev, data, {
+                  loaded: true,
+                  install: data.install || Object.assign({}, prev.install, { error: data.error || '' })
+                })
+              })
+            }
+            if (data && data.ok) {
+              setNotice('已开始安装消息聚合插件（dsh-message-hub），请稍候…')
+            } else if (data && data.error) {
+              setNotice(data.error)
+            }
+          })
+          .catch(function (err) {
+            setNotice('触发安装失败：' + ((err && err.message) || err))
+          })
+          .then(function () { setMsgHubActionBusy('') }, function () { setMsgHubActionBusy('') })
+      }
+
+      function startMsgHubVenvSetup() {
+        if (msgHubActionBusy === 'setup') return
+        setMsgHubActionBusy('setup')
+        fetch('/wechat/setup', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ includeVoice: msgHubIncludeVoice })
+        })
+          .then(function (res) { return res.json().catch(function () { return null }) })
+          .then(function (data) {
+            if (data && data.ok) {
+              setNotice('正在自动创建 Python 虚拟环境并安装依赖…')
+              loadMsgHubState()
+            } else {
+              setNotice('启动环境初始化失败：' + String((data && data.error) || '请升级到最新版 dsh-message-hub'))
+            }
+          })
+          .catch(function (err) {
+            setNotice('启动环境初始化失败：' + ((err && err.message) || err))
+          })
+          .then(function () { setMsgHubActionBusy('') }, function () { setMsgHubActionBusy('') })
+      }
+
+      function quickSubscribeFilehelper() {
+        if (msgHubActionBusy === 'filehelper') return
+        setMsgHubActionBusy('filehelper')
+        fetch('/wechat/subscriptions', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            action: 'add',
+            autoEnableForward: true,
+            item: { source: 'wechat', username: 'filehelper', name: '文件传输助手', kind: 'contact' }
+          })
+        })
+          .then(function (res) { return res.json().catch(function () { return null }) })
+          .then(function (data) {
+            if (!data || !data.ok) {
+              throw new Error((data && data.error) || '订阅失败')
+            }
+            return fetch('/wechat/forward', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ enabled: true })
+            }).catch(function () { return null })
+          })
+          .then(function () {
+            setForwardEnabled(true)
+            setNotice('已订阅「文件传输助手」并开启转发：现在给微信文件传输助手发一句消息，10 秒内就会弹出落卡确认')
+            loadIngressSources()
+            loadMsgHubState()
+          })
+          .catch(function (err) {
+            setNotice('快捷订阅失败：' + ((err && err.message) || err))
+          })
+          .then(function () { setMsgHubActionBusy('') }, function () { setMsgHubActionBusy('') })
+      }
+
+      function flushMsgHubBuffer(key) {
+        if (msgHubActionBusy === 'flush') return
+        setMsgHubActionBusy('flush')
+        fetch('/wechat/forward/flush', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ key: key || '' })
+        })
+          .then(function (res) { return res.json().catch(function () { return null }) })
+          .then(function (data) {
+            if (data && data.flushed > 0) {
+              setNotice('已立即提交 ' + data.flushed + ' 组待合并消息到中枢')
+              loadSources()
+              loadMsgHubState()
+            } else {
+              setNotice('当前没有待合并的消息')
+              loadMsgHubState()
+            }
+          })
+          .catch(function (err) {
+            setNotice('立即提交失败：' + ((err && err.message) || err))
+          })
+          .then(function () { setMsgHubActionBusy('') }, function () { setMsgHubActionBusy('') })
+      }
+
+      function copyMsgHubText(text, label) {
+        try {
+          if (navigator && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            navigator.clipboard.writeText(text).then(function () {
+              setNotice('已复制' + label + '：' + text)
+            }, function () {
+              setNotice(label + '：' + text)
+            })
+            return
+          }
+        } catch (err) { /* ignore */ }
+        setNotice(label + '：' + text)
+      }
+
+      useEffect(function () {
+        if (!brainSourcesPanel) return
+        loadMsgHubState()
+      }, [brainSourcesPanel])
+
+      useEffect(function () {
+        if (!brainSourcesPanel) return
+        var installing = Boolean(msgHubInstall && msgHubInstall.install && msgHubInstall.install.running)
+        var settingUp = Boolean(msgHubReady && msgHubReady.setup && msgHubReady.setup.running)
+        var hasBuffers = Boolean(msgHubReady && msgHubReady.forward && Array.isArray(msgHubReady.forward.buffered) && msgHubReady.forward.buffered.length > 0)
+        if (!installing && !settingUp && !hasBuffers) return
+        var ms = (installing || settingUp) ? 1500 : 5000
+        var timer = setInterval(function () {
+          loadMsgHubState()
+          if (settingUp) loadIngressSources()
+        }, ms)
+        return function () { clearInterval(timer) }
+      }, [brainSourcesPanel, msgHubInstall && msgHubInstall.install && msgHubInstall.install.running, msgHubReady && msgHubReady.setup && msgHubReady.setup.running, msgHubReady && msgHubReady.forward && Array.isArray(msgHubReady.forward.buffered) ? msgHubReady.forward.buffered.length : 0])
 
       /* 来源页签数据：渠道清单（含用量）+ 最近回执 + 攒批与冷却 + 待确认队列。 */
       function loadSources() {
@@ -21754,7 +22005,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
             ingressEffortSelect(),
             h('span', { className: 'dtb-spacer' }),
             h('button', { className: 'dtb-toggle', disabled: creatingWs, onClick: createWorkspaceFromDisk }, creatingWs ? '创建中…' : '新建工作区'),
-            h('button', { className: 'dtb-toggle', title: '渠道准入、回执、待确认与归口历史', onClick: function () { setBrainSourcesPanel(true); loadSources(); loadIngressSources(); loadForwardState(); syncIgnoredSources(brainWsIgnored); syncWorkspaceSources(brainWsSources) } }, '来源'),
+            h('button', { className: 'dtb-toggle', title: '渠道准入、回执、待确认与归口历史', onClick: function () { setBrainSourcesPanel(true); loadSources(); loadIngressSources(); loadForwardState(); loadMsgHubState(); syncIgnoredSources(brainWsIgnored); syncWorkspaceSources(brainWsSources) } }, '来源'),
             h('button', { className: 'dtb-toggle', onClick: function () { setBrainArchivesOpen(true) } }, '归档'),
             h('button', { className: 'dtb-toggle', title: '系统文件侧栏 · Ctrl+Alt+B', onClick: toggleNativeSidebar }, '文件')
           ),
@@ -28100,6 +28351,164 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
             h('span', {}, '入口来源'),
             h('button', { className: 'dtb-brain-close', title: '关闭', 'aria-label': '关闭', onClick: function () { setBrainSourcesPanel(false) } }, '×')),
           h('div', { className: 'dtb-src-modal-body' },
+            (function () {
+              var inst = msgHubInstall && msgHubInstall.install ? msgHubInstall.install : {}
+              var spec = (msgHubInstall && msgHubInstall.spec) || 'github:sssjjy/dsh-message-hub'
+              var repoUrl = (msgHubInstall && msgHubInstall.repoUrl) || 'https://github.com/sssjjy/dsh-message-hub'
+              var cliCmd = (msgHubInstall && msgHubInstall.cliCommand) || ('dsh plugin add ' + spec)
+              var formatRemain = function (ms) {
+                var sec = Math.max(0, Math.ceil((Number(ms) || 0) / 1000))
+                var m = Math.floor(sec / 60)
+                var s = sec % 60
+                return m + ':' + (s < 10 ? '0' + s : String(s))
+              }
+
+              if (msgHubReady.loaded && !msgHubReady.available) {
+                return h('div', { className: 'dtb-msghub-card' },
+                  h('div', { className: 'dtb-msghub-head' },
+                    h('span', {}, '消息聚合插件（dsh-message-hub）'),
+                    h('span', { className: 'dtb-src-forward-hint' }, msgHubInstall.installed ? '已安装，待重载生效' : '未安装')),
+                  h('div', { className: 'dtb-msghub-desc' },
+                    '纯本机只读聚合 Windows 个人微信（4.x）与企业微信会话及附件，自动转发到中枢落卡（不发送消息、不联网）。不需要微信落卡可忽略，不影响脑图、中枢任务和记忆。'),
+                  inst.running
+                    ? h('div', { className: 'dtb-msghub-ok' }, '⏳ ' + (inst.step || '正在安装 dsh-message-hub…'))
+                    : null,
+                  !inst.running && inst.ok === true
+                    ? h('div', { className: 'dtb-msghub-ok' }, '✓ ' + (inst.step || '安装完成！请刷新页面或重启 DSH 使插件生效。'))
+                    : null,
+                  !inst.running && inst.error
+                    ? h('div', { className: 'dtb-msghub-err' }, inst.error)
+                    : null,
+                  h('div', { className: 'dtb-msghub-actions' },
+                    msgHubInstall.canOneClickInstall
+                      ? h('button', {
+                          className: 'dtb-msghub-btn primary',
+                          disabled: inst.running || msgHubActionBusy === 'install',
+                          onClick: installMsgHubPlugin
+                        }, inst.running ? '安装中…' : (msgHubInstall.installed ? '重新安装 dsh-message-hub' : '一键安装 dsh-message-hub'))
+                      : null,
+                    h('button', {
+                      className: 'dtb-msghub-btn',
+                      onClick: function () { copyMsgHubText(spec, '插件安装地址') }
+                    }, '复制安装地址'),
+                    h('button', {
+                      className: 'dtb-msghub-btn ghost',
+                      onClick: function () { copyMsgHubText(cliCmd, '安装命令') }
+                    }, '复制 CLI 命令'),
+                    h('a', {
+                      className: 'dtb-msghub-btn ghost',
+                      href: repoUrl,
+                      target: '_blank',
+                      rel: 'noreferrer',
+                      style: { display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }
+                    }, 'GitHub 仓库'),
+                    h('button', {
+                      className: 'dtb-msghub-btn ghost',
+                      onClick: function () { loadMsgHubState(); loadIngressSources(); loadForwardState() }
+                    }, '刷新检测')))
+              }
+
+              if (!msgHubReady.loaded) return null
+
+              var setup = msgHubReady.setup || {}
+              var clients = msgHubReady.clients || null
+              var subsInfo = msgHubReady.subscriptions || { count: ingressSourceCands.length, hasFilehelper: false }
+              var buffered = (msgHubReady.forward && Array.isArray(msgHubReady.forward.buffered)) ? msgHubReady.forward.buffered : []
+              var venvOk = Boolean(msgHubReady.venvExists)
+              var clientAnyRunning = clients ? Boolean(clients.wechatRunning || clients.wecomRunning) : true
+              var step1Status = !msgHubReady.supportedPlatform ? 'err' : (venvOk && clientAnyRunning ? 'ok' : 'warn')
+              var step2Status = (subsInfo.count > 0 && forwardEnabled) ? 'ok' : 'warn'
+              var step3Status = (venvOk && subsInfo.count > 0 && forwardEnabled) ? 'ok' : ''
+
+              return h('div', { className: 'dtb-msghub-card' },
+                h('div', { className: 'dtb-msghub-head' },
+                  h('span', {}, '消息聚合 · 微信落卡快速向导' + (msgHubReady.legacy ? '（兼容旧版 dsh-wechat）' : '（dsh-message-hub）')),
+                  h('button', {
+                    className: 'dtb-msghub-btn ghost',
+                    style: { height: '24px', fontSize: '11px' },
+                    onClick: function () { loadMsgHubState(); loadIngressSources(); loadForwardState() }
+                  }, '刷新状态')),
+                h('div', { className: 'dtb-msghub-steps' },
+                  /* 步骤 1：本地 Python 读取环境与客户端运行状态 */
+                  h('div', { className: 'dtb-msghub-step' },
+                    h('span', { className: 'dtb-msghub-dot ' + step1Status }),
+                    h('div', { className: 'dtb-msghub-step-body' },
+                      h('div', { className: 'dtb-msghub-step-title' },
+                        h('span', {}, '1. 本地读取环境与客户端'),
+                        h('span', { className: 'dtb-src-forward-hint' },
+                          !msgHubReady.supportedPlatform ? '仅支持 Windows'
+                            : (venvOk ? 'Python 环境已就绪' : '待初始化 Python 环境'))),
+                      !venvOk && !msgHubReady.legacy
+                        ? h('div', { className: 'dtb-msghub-actions' },
+                            h('button', {
+                              className: 'dtb-msghub-btn primary',
+                              disabled: setup.running || msgHubActionBusy === 'setup' || !msgHubReady.supportedPlatform,
+                              onClick: startMsgHubVenvSetup
+                            }, setup.running ? ('初始化中：' + (setup.step || '…')) : '一键初始化 Python 环境'),
+                            h('label', { style: { display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', cursor: 'pointer' } },
+                              h('input', {
+                                type: 'checkbox',
+                                checked: msgHubIncludeVoice,
+                                disabled: setup.running,
+                                onChange: function (e) { setMsgHubIncludeVoice(e.target.checked) }
+                              }),
+                              '含语音转文字依赖'))
+                        : null,
+                      clients
+                        ? h('div', { className: 'dtb-msghub-desc' },
+                            '个人微信 4.x：' + (clients.wechatRunning ? '运行中 ✓' : '未运行') +
+                            ' · 企业微信：' + (clients.wecomRunning ? '运行中 ✓' : '未运行') +
+                            (!clients.wechatRunning && !clients.wecomRunning ? '（请先登录打开桌面端微信或企业微信；企微首次提取密钥约需 1-3 分钟，之后秒开）' : ''))
+                        : null,
+                      setup.running || setup.ok === false || (Array.isArray(setup.logs) && setup.logs.length > 0 && setup.ok !== true)
+                        ? h('pre', { className: 'dtb-msghub-log' }, (setup.logs || []).slice(-10).join('\n') || setup.step || '')
+                        : null,
+                      !setup.running && setup.error
+                        ? h('div', { className: 'dtb-msghub-err' }, setup.error)
+                        : null)),
+
+                  /* 步骤 2：勾选订阅与开启转发 */
+                  h('div', { className: 'dtb-msghub-step' },
+                    h('span', { className: 'dtb-msghub-dot ' + step2Status }),
+                    h('div', { className: 'dtb-msghub-step-body' },
+                      h('div', { className: 'dtb-msghub-step-title' },
+                        h('span', {}, '2. 订阅会话并开启转发'),
+                        h('span', { className: 'dtb-src-forward-hint' },
+                          '已订阅 ' + subsInfo.count + ' 个 · 转发' + (forwardEnabled ? '已开启' : '未开启'))),
+                      h('div', { className: 'dtb-msghub-actions' },
+                        (!subsInfo.hasFilehelper || !forwardEnabled)
+                          ? h('button', {
+                              className: 'dtb-msghub-btn primary',
+                              disabled: msgHubActionBusy === 'filehelper',
+                              onClick: quickSubscribeFilehelper
+                            }, msgHubActionBusy === 'filehelper' ? '配置中…' : '一键订阅「文件传输助手」并开启转发')
+                          : h('span', { className: 'dtb-msghub-ok' }, '✓ 已订阅「文件传输助手」且转发运行中')),
+                      h('div', { className: 'dtb-msghub-desc' },
+                        '仅转发开启后的新消息（不补发历史记录）；除「文件传输助手」外，自己发的消息默认不落卡。如需监听其他联系人或群，请在左侧「消息聚合」面板勾选订阅。'))),
+
+                  /* 步骤 3：10 秒验收 & 待合并队列倒计时 */
+                  h('div', { className: 'dtb-msghub-step' },
+                    h('span', { className: 'dtb-msghub-dot ' + step3Status }),
+                    h('div', { className: 'dtb-msghub-step-body' },
+                      h('div', { className: 'dtb-msghub-step-title' },
+                        h('span', {}, '3. 10 秒测试验收 & 攒批队列'),
+                        h('span', { className: 'dtb-src-forward-hint' }, buffered.length ? ('待合并 ' + buffered.length + ' 组') : '空闲')),
+                      h('div', { className: 'dtb-msghub-desc' },
+                        '在微信「文件传输助手」给自己发一句测试需求，10 秒内即可弹出「落卡确认」（文件传输助手 0 秒冷却；普通群/联系人默认静默合并 5 分钟）。'),
+                      buffered.length > 0
+                        ? buffered.map(function (b) {
+                            return h('div', { className: 'dtb-msghub-buf-row', key: b.key },
+                              h('span', { className: 'dtb-msghub-buf-main', title: b.preview || b.sender },
+                                '待合并：' + (b.sender || b.username) + '（' + b.count + ' 条 · 剩余 ' + formatRemain(b.remainingMs) + '）' + (b.preview ? ' — ' + b.preview : '')),
+                              h('button', {
+                                className: 'dtb-msghub-btn',
+                                style: { height: '24px', fontSize: '11px' },
+                                disabled: msgHubActionBusy === 'flush',
+                                onClick: function () { flushMsgHubBuffer(b.key) }
+                              }, '立即落卡'))
+                          })
+                        : null))))
+            })(),
             (function () {
               var query = String(ingressSourceQuery || '').trim().toLowerCase()
               var kinds = { contact: '联系人', group: '群', official: '公众号' }
