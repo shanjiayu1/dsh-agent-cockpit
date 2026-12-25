@@ -13208,6 +13208,50 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
       }
       var _bar = useState(readBrainArchives)
       var brainArchives = _bar[0], setBrainArchives = _bar[1]
+      /* 同步桌面归档工作区到宿主磁盘（~/.dsh/agent-cockpit/archived-workspaces.json），
+       * 让手机端脑图与电脑端共用同一份归档列表，不再只藏在桌面浏览器 localStorage 里。 */
+      function pushBrainArchivesToHost(archives) {
+        try {
+          fetch('/dsh-agent-cockpit/api/v1/archived-workspaces', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ archives: archives || {} })
+          }).catch(function () { /* 老宿主没有此路由时静默忽略 */ })
+        } catch (error) { /* ignore */ }
+      }
+      useEffect(function () {
+        var alive = true
+        fetch('/dsh-agent-cockpit/api/v1/archived-workspaces', { cache: 'no-store' })
+          .then(function (res) { return res.ok ? res.json() : null })
+          .then(function (data) {
+            if (!alive || !data || !data.ok) return
+            var remote = data.archives && typeof data.archives === 'object' ? data.archives : {}
+            var local = readBrainArchives()
+            var localKeys = Object.keys(local)
+            var remoteKeys = Object.keys(remote)
+            if (!data.exists && localKeys.length) {
+              pushBrainArchivesToHost(local)
+              return
+            }
+            if (localKeys.length && !remoteKeys.length) {
+              pushBrainArchivesToHost(local)
+              return
+            }
+            if (!localKeys.length && remoteKeys.length) {
+              try { localStorage.setItem(BRAIN_ARCHIVES_KEY, JSON.stringify(remote)) } catch (e) { /* ignore */ }
+              setBrainArchives(remote)
+              return
+            }
+            if (localKeys.length) {
+              /* 若本地有新增或更新的归档记录，补同步到宿主文件，保持两边一致。 */
+              var changed = localKeys.length !== remoteKeys.length || localKeys.some(function (k) {
+                return !remote[k] || Number(remote[k].at || 0) !== Number(local[k].at || 0)
+              })
+              if (changed) pushBrainArchivesToHost(local)
+            }
+          }).catch(function () { /* ignore */ })
+        return function () { alive = false }
+      }, [])
       var _bao = useState(false)
       var brainArchivesOpen = _bao[0], setBrainArchivesOpen = _bao[1]
       var _bab = useState('')
@@ -14979,8 +15023,8 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
       }
 
       /* 粘贴统一入口（大脑页入口框、追问框共用）：优先取真实文件；
-       * 剪贴板里只有路径/链接文本，或系统只给了文件占位却读不出内容时标记 blocked，
-       * 由输入框提示改成直接复制图片本身。 */
+       * 只有系统给了文件占位却读不出内容且没有文本时标记 blocked，
+       * 本地路径或链接文本照常粘贴进输入框，对话可直接读取本机文件。 */
       function clipboardPayload(event) {
         var files = clipboardFiles(event)
         if (files.length) return { files: files, blocked: false }
@@ -14993,13 +15037,8 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
           for (var i = 0; items && i < items.length; i++) {
             if (items[i] && items[i].kind === 'file') return { files: [], blocked: true }
           }
-          return { files: [], blocked: false }
         }
-        if (/[\r\n]/.test(text)) return { files: [], blocked: false }
-        var reference = /^[a-zA-Z]:[\\/]/.test(text) ||
-          /^\\\\/.test(text) ||
-          /^(?:https?|ftp|file):\/\/\S+$/i.test(text)
-        return { files: [], blocked: reference }
+        return { files: [], blocked: false }
       }
 
       /* 需求输入统一键位：Enter 发送，Ctrl/Cmd + Enter 换行。
@@ -15041,6 +15080,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
         }
         var next = Object.assign({}, pendingFilesRef.current || {})
         next[key] = list
+        pendingFilesRef.current = next
         setPendingFiles(next)
       }
 
@@ -15050,6 +15090,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
         var next = Object.assign({}, pendingFilesRef.current || {})
         if (list.length) next[key] = list
         else delete next[key]
+        pendingFilesRef.current = next
         setPendingFiles(next)
       }
 
@@ -20445,7 +20486,10 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
             var canonical = managedNodes.find(function (node) { return node.workspaceId === ws.workspaceId || (node.nativeIds || []).indexOf(ws.workspaceId) >= 0 })
             var fresh = Object.assign({}, canonical || {}, ws, { workspaceId: canonical ? canonical.workspaceId : ws.workspaceId, nativeCreatedAt: Date.now() })
             var next = reconcileBrainWorkspaceArchives(prev, [fresh])
-            if (next !== prev) try { localStorage.setItem(BRAIN_ARCHIVES_KEY, JSON.stringify(next)) } catch (error) { /* in-memory visibility still updates */ }
+            if (next !== prev) {
+              try { localStorage.setItem(BRAIN_ARCHIVES_KEY, JSON.stringify(next)) } catch (error) { /* in-memory visibility still updates */ }
+              pushBrainArchivesToHost(next)
+            }
             return next
           })
           if (parentId) rememberWorkspaceParent(ws.workspaceId, parentId)
@@ -21177,7 +21221,15 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
         /* 附件先留在对话框的暂存键上：创建失败时用户不用重新挑一遍，
          * 只有真正启动成功才搬到卡片自己的键上。 */
         function started() {
-          if (attached.length) movePendingFiles('newtask', card.id)
+          if (attached.length) {
+            if (pendingFor('newtask').length) movePendingFiles('newtask', card.id)
+            else {
+              var nextFiles = Object.assign({}, pendingFilesRef.current || {})
+              nextFiles[card.id] = (nextFiles[card.id] || []).concat(attached)
+              pendingFilesRef.current = nextFiles
+              setPendingFiles(nextFiles)
+            }
+          }
           setBrainNewTask(null)
           /* 定了时间就只排定，不启动：等用户到点在「待执行任务」里点运行。 */
           if (scheduled) {
@@ -21185,7 +21237,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
             return
           }
           var fresh = findCardById(card.id) || card
-          launchCard(fresh)
+          launchCard(fresh, attached.length ? attached : undefined)
           setNotice('已创建任务，正在启动：' + title.slice(0, 30))
         }
         function failed(error) {
@@ -21242,6 +21294,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
         }
         var taskFiles = pendingFor('newtask')
         function closeTask() {
+          if (task.busy) return
           clearPendingFiles('newtask')
           setSlashMenu(function (prev) { return prev && prev.target === 'newtask' ? null : prev })
           setBrainNewTask(null)
@@ -21618,6 +21671,7 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
         try { localStorage.setItem(BRAIN_ARCHIVES_KEY, JSON.stringify(next)) }
         catch (error) { setNotice('归档未保存：本地存储不可用，请重试'); return false }
         setBrainArchives(next)
+        pushBrainArchivesToHost(next)
         return true
       }
 
@@ -28274,7 +28328,10 @@ var _accAll = useState(false), acceptAllBusy = _accAll[0], setAcceptAllBusy = _a
       useEffect(function () {
         setBrainArchives(function (prev) {
           var next = reconcileBrainWorkspaceArchives(prev, workspaces)
-          if (next !== prev) try { localStorage.setItem(BRAIN_ARCHIVES_KEY, JSON.stringify(next)) } catch (error) { /* keep the current page coherent */ }
+          if (next !== prev) {
+            try { localStorage.setItem(BRAIN_ARCHIVES_KEY, JSON.stringify(next)) } catch (error) { /* keep the current page coherent */ }
+            pushBrainArchivesToHost(next)
+          }
           return next
         })
       }, [wsState, workspaceRegistryState])

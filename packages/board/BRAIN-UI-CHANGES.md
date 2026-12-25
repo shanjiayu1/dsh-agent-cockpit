@@ -1,5 +1,11 @@
 # 大脑页面 UI 更新 · 0.34.0
 
+## 1.0.82 修复新建任务粘贴图片附件偶发丢失并放行本地路径粘贴提示
+
+- **同步维护 `pendingFilesRef`**：`addPendingFiles` 与 `removePendingFile` 补齐 `pendingFilesRef.current = next`，与 `markFilesSent` / `clearPendingFiles` / `movePendingFiles` 一致，防止粘贴图片后立即按 Enter 提交时读到空 ref 丢图。
+- **新建任务直传快照附件并防止提交中误关弹窗**：`submitBrainNewTask` 的 `started()` 改为显式向 `launchCard(fresh, attached)` 传递提交时捕获的 `attached` 快照，并在 `pendingFor('newtask')` 被清空时兜底挂回 `card.id`；`closeTask()` 在 `task.busy` 期间跳过关闭与清附件。
+- **移除对本地路径/链接粘贴的误导提示**：`clipboardPayload` 不再把单行本地路径（如 `C:\...`、`\\...`）或链接文本标为 `blocked`，仅在系统给出空文件占位且读不出任何文本/内容时提示。
+
 ## 1.0.81 修复 DSH 0.4.0 新建工作区无法同步到中枢并消除注册轮询泄漏
 
 - **兼容 DSH 0.4.0+ 工作区环境表结构**：宿主 `workspaceRegistry` 与 `workspace.json` 升级后移除了工作区顶层 `.path`，目录改为经 `defaultEnvironmentId` 查 `environments.mainDirectory()` / `tables.environments[].resources`。统一在 `packages/hub/lib/workspaces.js`、`packages/hub/lib/skills.js` 与 `packages/memory/lib/hierarchy/hierarchy.js` 兼容新旧两种结构，并对缺少路径的异常条目降级跳过，避免单条异常阻断整轮中枢同步与新工作区建卡。
