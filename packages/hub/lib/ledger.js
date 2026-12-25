@@ -329,6 +329,8 @@ export function currentEpoch(db) {
 const CARD_META_TEXT = {
   mode: 64,
   acpAgent: 128,
+  acpModel: 128,
+  acpEffort: 64,
   modelProvider: 128,
   modelId: 128,
   modelEffort: 64,

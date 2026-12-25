@@ -112,6 +112,8 @@ function cardOf(db, row, mode) {
     // 旧板卡片字段原样回放：UI 组件不认识 hub.*，只认识这些。
     mode: typeof meta.mode === 'string' ? meta.mode : '',
     acpAgent: typeof meta.acpAgent === 'string' ? meta.acpAgent : '',
+    acpModel: typeof meta.acpModel === 'string' ? meta.acpModel : '',
+    acpEffort: typeof meta.acpEffort === 'string' ? meta.acpEffort : '',
     modelProvider: typeof meta.modelProvider === 'string' ? meta.modelProvider : '',
     modelId: typeof meta.modelId === 'string' ? meta.modelId : '',
     modelEffort: typeof meta.modelEffort === 'string' ? meta.modelEffort : '',
@@ -398,6 +400,8 @@ export function importLegacyBoard(db, board, options = {}) {
       const cardMeta = JSON.stringify({
         mode: truncate(card.mode, 64),
         acpAgent: truncate(card.acpAgent, 128),
+        acpModel: truncate(card.acpModel, 128),
+        acpEffort: truncate(card.acpEffort, 64),
         modelProvider: truncate(card.modelProvider, 128),
         modelId: truncate(card.modelId, 128),
         modelEffort: truncate(card.modelEffort, 64),

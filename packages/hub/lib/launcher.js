@@ -278,6 +278,15 @@ function agentOptionsOf(ctx, task) {
   const effortOf = (meta) => String(meta.modelEffort || meta.reasoningEffort || '').trim()
   try {
     const meta = JSON.parse(String(task.cardMeta || '{}'))
+    const mode = String(meta.mode || '').trim()
+    if (mode === 'acp') {
+      const acpModel = String(meta.acpModel || meta.acpAgent || '').trim()
+      const acpEffort = String(meta.acpEffort || '').trim()
+      if (acpModel) {
+        return acpEffort ? { provider: 'acp', model: acpModel, reasoningEffort: acpEffort } : { provider: 'acp', model: acpModel }
+      }
+      return out
+    }
     const provider = String(meta.modelProvider || meta.provider || '').trim()
     const model = String(meta.modelId || meta.model || '').trim()
     const effort = effortOf(meta)
